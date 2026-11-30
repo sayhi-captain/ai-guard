@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Git 全局 Post-commit 补偿审计守门员 (防范 git commit --no-verify 完全绕过) (v3.1)
+# 自动链式调用代码仓库自身的 hooks/post-commit (支持 Git worktrees)
+# ==============================================================================
+
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GUARD_BIN="$HOOK_DIR/../bin/java-guard"
+
+GIT_DIR="$(git rev-parse --git-dir 2>/dev/null)"
+GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
+[ -z "$GIT_COMMON_DIR" ] && GIT_COMMON_DIR="$GIT_DIR"
+
+# 1. 检查 reflog 操作: 仅对真正的 commit 操作进行补偿审计！
+REFLOG_MSG="$(git reflog -1 --format=%gs 2>/dev/null)"
+if [ -n "$REFLOG_MSG" ] && [[ ! "$REFLOG_MSG" =~ ^commit ]]; then
+    if [ -n "$GIT_DIR" ]; then
+        rm -f "$GIT_DIR/.java_guard_precommit_ran" 2>/dev/null
+    fi
+    # 链式调用仓库自身可能存在的 post-commit
+    if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/post-commit" ]; then
+        TARGET="$(cd "$(dirname "$GIT_COMMON_DIR/hooks/post-commit")" && pwd)/post-commit"
+        SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/post-commit"
+        if [ "$TARGET" != "$SELF" ]; then
+            "$GIT_COMMON_DIR/hooks/post-commit" "$@"
+        fi
+    fi
+    exit 0
+fi
+
+# 2. 比对 pre-commit 写入的 tree hash 与当前 HEAD^{tree}
+if [ -n "$GIT_DIR" ]; then
+    MARKER="$GIT_DIR/.java_guard_precommit_ran"
+    if [ -f "$MARKER" ]; then
+        RECORDED_TREE="$(cat "$MARKER" 2>/dev/null | tr -d '[:space:]')"
+        CURRENT_TREE="$(git rev-parse -q --verify HEAD^{tree} 2>/dev/null | tr -d '[:space:]')"
+        rm -f "$MARKER" 2>/dev/null
+        if [ -n "$RECORDED_TREE" ] && [ "$RECORDED_TREE" = "$CURRENT_TREE" ]; then
+            # pre-commit 已经在当前完全相同的代码树上执行并通过，直接放行
+            if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/post-commit" ]; then
+                TARGET="$(cd "$(dirname "$GIT_COMMON_DIR/hooks/post-commit")" && pwd)/post-commit"
+                SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/post-commit"
+                if [ "$TARGET" != "$SELF" ]; then
+                    "$GIT_COMMON_DIR/hooks/post-commit" "$@"
+                fi
+            fi
+            exit 0
+        fi
+    fi
+fi
+
+# 3. 若 marker 不存在或 tree hash 不匹配，说明本次提交绕过了 pre-commit (如使用了 --no-verify)
+if [ -x "$GUARD_BIN" ]; then
+    "$GUARD_BIN" --commit HEAD
+elif [ -f "$GUARD_BIN" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        python3 "$GUARD_BIN" --commit HEAD
+    fi
+fi
+
+# 4. 链式调用仓库自身的 post-commit 钩子 (支持 worktrees)
+if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/post-commit" ]; then
+    TARGET="$(cd "$(dirname "$GIT_COMMON_DIR/hooks/post-commit")" && pwd)/post-commit"
+    SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/post-commit"
+    if [ "$TARGET" != "$SELF" ]; then
+        "$GIT_COMMON_DIR/hooks/post-commit" "$@"
+    fi
+fi
+
+exit 0

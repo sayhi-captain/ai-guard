@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+guard-prompts (v3.1)
+--------------------
+Offline User-Prompt Collector & Habit-to-Rule Miner for Antigravity + Codex.
+Strictly collects ONLY user prompts (never AI replies) with 90-day retention.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib import VERSION
+from guard_lib.core.audit_analytics import parse_since
+from guard_lib.core.cli_io import write_or_print
+from guard_lib.prompts import (
+    DEFAULT_MAX_PROMPT_CHARS,
+    DEFAULT_RETENTION_DAYS,
+    SUPPORTED_CLIENTS,
+    analyze_prompts,
+    format_stats_markdown,
+    load_prompts,
+    purge_prompts,
+    render_habit_packet,
+    sync_prompts,
+)
+
+
+def _write_or_print(text: str, out_path: str = "") -> None:
+    write_or_print(text, out_path=out_path, label="已生成习惯分析数据包")
+
+
+def _parse_clients(raw: str) -> tuple:
+    parts = [p.strip().lower() for p in (raw or "").split(",") if p.strip()]
+    if not parts:
+        raise ValueError(f"--clients 不能为空，可选: {', '.join(SUPPORTED_CLIENTS)}")
+    for p in parts:
+        if p not in SUPPORTED_CLIENTS:
+            raise ValueError(f"不支持的客户端 '{p}'，当前支持: {', '.join(SUPPORTED_CLIENTS)}")
+    return tuple(dict.fromkeys(parts))
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=f"guard-prompts v{VERSION} - 多端用户提问离线归集与习惯规则挖掘工具"
+    )
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    sp_sync = sub.add_parser("sync", help="从本地 Antigravity 与 Codex 日志增量同步用户提问")
+    sp_sync.add_argument(
+        "--clients",
+        type=str,
+        default=",".join(SUPPORTED_CLIENTS),
+        help=f"采集客户端列表，逗号分隔 (默认: {','.join(SUPPORTED_CLIENTS)})",
+    )
+    sp_sync.add_argument(
+        "--retention-days",
+        type=int,
+        default=DEFAULT_RETENTION_DAYS,
+        help=f"本地保留天数，超期自动清理 (默认: {DEFAULT_RETENTION_DAYS} 天；0 表示不裁剪)",
+    )
+    sp_sync.add_argument(
+        "--max-chars",
+        type=int,
+        default=DEFAULT_MAX_PROMPT_CHARS,
+        help=f"单条提问最大保留字符数 (默认: {DEFAULT_MAX_PROMPT_CHARS})",
+    )
+    sp_sync.add_argument("--no-redact", action="store_true", help="关闭高置信度密钥/密码脱敏")
+    sp_sync.add_argument("--full", action="store_true", help="忽略增量同步缓存，全量重新扫描")
+    sp_sync.add_argument("--json", action="store_true", help="以 JSON 格式输出同步结果")
+
+    sp_stats = sub.add_parser("stats", help="查看提问量、纠偏率趋势与高频重复聚簇")
+    sp_stats.add_argument("--since", type=str, default="30d", help="时间窗口过滤 (如 7d, 30d, all)")
+    sp_stats.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="按客户端过滤")
+    sp_stats.add_argument("--repo", type=str, default="", help="按仓库路径过滤")
+    sp_stats.add_argument("--json", action="store_true", help="以 JSON 格式输出统计结果")
+
+    sp_packet = sub.add_parser("packet", help="导出供 AI 归纳候选规则的结构化分析包")
+    sp_packet.add_argument("--since", type=str, default="30d", help="时间窗口过滤 (如 7d, 30d, all)")
+    sp_packet.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="按客户端过滤")
+    sp_packet.add_argument("--repo", type=str, default="", help="按仓库路径过滤")
+    sp_packet.add_argument("--limit", type=int, default=60, help="最多包含的高价值提问明细条数 (默认: 60)")
+    sp_packet.add_argument("--out", type=str, default="", help="输出到指定 Markdown 文件")
+    sp_packet.add_argument("--sync", action="store_true", help="导出前先执行一次增量同步")
+
+    sp_list = sub.add_parser("list", help="检索已采集的用户提问记录")
+    sp_list.add_argument("--since", type=str, default="30d", help="时间窗口过滤 (如 7d, 30d, all)")
+    sp_list.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="按客户端过滤")
+    sp_list.add_argument("--repo", type=str, default="", help="按仓库路径过滤")
+    sp_list.add_argument("--corrections-only", action="store_true", help="仅显示疑似纠偏或强约束提问")
+    sp_list.add_argument("--include-noise", action="store_true", help="包含短确认类噪声消息 (如 ok / 继续)")
+    sp_list.add_argument("--q", type=str, default="", help="关键词搜索")
+    sp_list.add_argument("--limit", type=int, default=30, help="最多显示条数 (默认: 30)")
+    sp_list.add_argument("--json", action="store_true", help="以 JSON 格式输出")
+
+    sp_purge = sub.add_parser("purge", help="清理本地采集的用户提问索引")
+    purge_grp = sp_purge.add_mutually_exclusive_group(required=True)
+    purge_grp.add_argument("--older-than", type=int, metavar="DAYS", help="删除早于指定天数的记录")
+    purge_grp.add_argument("--all", action="store_true", help="清空全部已采集记录与同步状态")
+    sp_purge.add_argument("--yes", action="store_true", help="确认执行 --all 全量清空")
+
+    args = parser.parse_args()
+
+    if args.subcommand == "sync":
+        try:
+            clients = _parse_clients(args.clients)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(2)
+        res = sync_prompts(
+            clients=clients,
+            retention_days=args.retention_days,
+            max_chars=args.max_chars,
+            redact=not args.no_redact,
+            full_rescan=args.full,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"✅ 同步完成 ({', '.join(res['clients'])}) | 扫描文件: {res['files_scanned']} (跳过未变更/超期: {res['files_skipped']})"
+            )
+            print(
+                f"   新增用户提问: {res['added']} 条 | 去重: {res['deduped']} 条 | 超期裁剪: {res['pruned']} 条 | 当前库存: {res['total']} 条"
+            )
+            print(f"   存储目录: {res['prompts_dir']}")
+        sys.exit(0)
+
+    if args.subcommand == "purge":
+        if args.all and not args.yes:
+            print("Error: --all 会清空全部已采集用户提问，请补充 --yes 确认。", file=sys.stderr)
+            sys.exit(2)
+        res = purge_prompts(older_than_days=args.older_than, purge_all=args.all)
+        print(f"✅ 清理完成: 移除 {res['removed']} 条记录，剩余 {res['remaining']} 条。")
+        sys.exit(0)
+
+    # Validate --since for stats / packet / list
+    since_opt = None if args.since == "all" else args.since
+    try:
+        since_cutoff = parse_since(since_opt) if since_opt else None
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.subcommand == "stats":
+        analysis = analyze_prompts(
+            since_str=since_opt,
+            client=args.client,
+            repo=args.repo or None,
+        )
+        if args.json:
+            print(json.dumps(analysis, indent=2, ensure_ascii=False))
+        else:
+            print(format_stats_markdown(analysis))
+        sys.exit(0)
+
+    if args.subcommand == "packet":
+        if args.sync:
+            sync_prompts()
+        analysis = analyze_prompts(
+            since_str=since_opt,
+            client=args.client,
+            repo=args.repo or None,
+        )
+        records = load_prompts(
+            since_cutoff=since_cutoff,
+            client=args.client,
+            repo=args.repo or None,
+            include_noise=False,
+        )
+        packet_text = render_habit_packet(analysis, records, limit=args.limit)
+        _write_or_print(packet_text, args.out)
+        sys.exit(0)
+
+    if args.subcommand == "list":
+        records = load_prompts(
+            since_cutoff=since_cutoff,
+            client=args.client,
+            repo=args.repo or None,
+            include_noise=args.include_noise,
+        )
+        q_lower = (args.q or "").strip().lower()
+        filtered = []
+        for r in reversed(records):
+            if args.corrections_only and not (r.get("is_correction") or r.get("is_opening_constraint")):
+                continue
+            if q_lower and q_lower not in str(r.get("prompt_text", "")).lower():
+                continue
+            filtered.append(r)
+
+        capped = max(1, min(int(args.limit or 30), 200))
+        items = filtered[:capped]
+        if args.json:
+            print(json.dumps({"total": len(filtered), "items": items}, indent=2, ensure_ascii=False))
+        else:
+            print(f"共匹配 {len(filtered)} 条记录（展示最新 {len(items)} 条）:")
+            for idx, item in enumerate(items, 1):
+                repo_name = os.path.basename(item.get("repo_path") or "") or "-"
+                tag = "[CORR]" if item.get("is_correction") else ("[OPEN]" if item.get("is_opening_constraint") else "[USER]")
+                preview = " ".join(str(item.get("prompt_text", "")).split())
+                if len(preview) > 140:
+                    preview = preview[:140] + "..."
+                print(
+                    f"{idx:2d}. {tag} [{item.get('timestamp', '')} | {item.get('client', '')} | {repo_name} | score={item.get('correction_score', 0.0)}] {preview}"
+                )
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

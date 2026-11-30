@@ -1,0 +1,20 @@
+[project]
+name = "java-ai-guard"
+version = "3.1.0"
+description = "Local AI Agent governance & Java 8 legacy guardrail suite (zero runtime dependencies)"
+requires-python = ">=3.7"
+dependencies = []
+
+[tool.ruff]
+line-length = 120
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.8"
+ignore_missing_imports = true
+check_untyped_defs = false
+warn_unused_ignores = true

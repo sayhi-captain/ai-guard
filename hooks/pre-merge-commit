@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# pre-merge-commit 转发垫片 (防止全局 core.hooksPath 遮蔽本地仓库自身 hooks，支持 worktrees)
+# ==============================================================================
+HOOK_NAME="$(basename "$0")"
+GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
+[ -z "$GIT_COMMON_DIR" ] && GIT_COMMON_DIR="$(git rev-parse --git-dir 2>/dev/null)"
+if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/$HOOK_NAME" ]; then
+    TARGET="$(cd "$(dirname "$GIT_COMMON_DIR/hooks/$HOOK_NAME")" && pwd)/$HOOK_NAME"
+    SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$HOOK_NAME"
+    if [ "$TARGET" != "$SELF" ]; then
+        exec "$GIT_COMMON_DIR/hooks/$HOOK_NAME" "$@"
+    fi
+fi
+exit 0

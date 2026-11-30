@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Java AI Local Guard · 本机研发治理驾驶舱</title>
+  <link rel="stylesheet" href="./styles/tokens.css" />
+  <link rel="stylesheet" href="./styles/app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">JG</div>
+        <div class="brand-meta">
+          <div class="brand-title">Java AI Guard</div>
+          <div class="brand-sub" id="app-version">v3.1 · Governance</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="治理视图">
+        <a class="nav-link" href="#/status" data-route="status">
+          <span class="nav-dot"></span>
+          <span>守护态势</span>
+          <span id="nav-badge-status" class="nav-badge hidden"></span>
+        </a>
+        <a class="nav-link" href="#/audit" data-route="audit">
+          <span class="nav-dot"></span>
+          <span>审计与进化</span>
+          <span id="nav-badge-audit" class="nav-badge hidden"></span>
+        </a>
+        <a class="nav-link" href="#/rules" data-route="rules">
+          <span class="nav-dot"></span>
+          <span>规则资产库</span>
+          <span id="nav-badge-rules" class="nav-badge hidden"></span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-note">
+          <div class="sidebar-note-title">职责边界</div>
+          <p>跨仓库、跨 Agent、长周期规则守护与踩坑进化台。代码编辑与 Diff 仍归属 IDE。</p>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-controls">
+          <label class="control-field">
+            <span class="control-label">仓库</span>
+            <select id="filter-repo" class="control-select">
+              <option value="">全部已发现仓库</option>
+            </select>
+          </label>
+
+          <label class="control-field">
+            <span class="control-label">规则包</span>
+            <select id="filter-pack" class="control-select">
+              <option value="all">全部 (common + team)</option>
+              <option value="common">仅公共包 (common)</option>
+              <option value="team">仅团队包 (team)</option>
+            </select>
+          </label>
+
+          <label class="control-field">
+            <span class="control-label">时间窗</span>
+            <select id="filter-since" class="control-select">
+              <option value="24h">近 24 小时</option>
+              <option value="7d">近 7 天</option>
+              <option value="30d" selected>近 30 天</option>
+              <option value="90d">近 90 天</option>
+              <option value="all">全部历史</option>
+            </select>
+          </label>
+
+          <button id="btn-clear-filters" type="button" class="btn btn-ghost btn-sm hidden">清除筛选</button>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="armed-pill" class="status-pill status-pill-neutral">检查中...</span>
+          <button id="btn-refresh" type="button" class="btn btn-secondary">刷新</button>
+          <button id="btn-theme" type="button" class="btn btn-secondary">浅色主题</button>
+        </div>
+      </header>
+
+      <main id="view-root" class="view-root" aria-live="polite"></main>
+    </div>
+  </div>
+
+  <!-- Right Read-Only Detail Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden"></div>
+  <aside id="detail-drawer" class="detail-drawer hidden" aria-label="详情抽屉">
+    <div class="drawer-header">
+      <div>
+        <div id="drawer-kicker" class="drawer-kicker"></div>
+        <h2 id="drawer-title" class="drawer-title"></h2>
+      </div>
+      <button id="drawer-close" type="button" class="btn btn-ghost" aria-label="关闭">关闭</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Modal (Promotion Template / Confirmations) -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-dialog" class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <h2 id="modal-title" class="modal-title"></h2>
+        <button id="modal-close" type="button" class="btn btn-ghost">关闭</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Auth Token Overlay -->
+  <div id="auth-overlay" class="auth-overlay hidden">
+    <form id="auth-form" class="auth-card">
+      <h2>需要会话访问令牌</h2>
+      <p>请从 <code>guard-ui</code> 终端启动输出中复制会话令牌（或直接使用启动链接中的 <code>#token=...</code> 访问）。</p>
+      <label class="form-field">
+        <span>X-Guard-Token</span>
+        <input id="auth-token-input" type="password" class="input" autocomplete="off" required />
+      </label>
+      <div id="auth-error" class="form-error hidden"></div>
+      <button type="submit" class="btn btn-primary">解锁控制台</button>
+    </form>
+  </div>
+
+  <div id="toast-region" class="toast-region" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+guard-release (v3.1)
+--------------------
+Programmatic release gate, config snapshot retention, and deterministic rollback planner.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib import VERSION
+from guard_lib.hygiene.release_gate import (
+    generate_rollback_plan,
+    run_release_checks,
+    save_release_snapshot,
+)
+from guard_lib.packs import parse_pack_selection
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"guard-release v{VERSION} - 程序化发版硬门禁与回滚快照")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    sp_check = sub.add_parser("check", help="执行发版前置硬检查")
+    sp_check.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    sp_check.add_argument("--version", type=str, default="", help="预期发布版本号")
+    sp_check.add_argument("--packs", type=str, default=None, help="启用的规则包")
+    sp_check.add_argument("--no-strict", action="store_true", help="仅阻断 ERROR，放行 strict_upgrade WARN")
+    sp_check.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+
+    sp_snap = sub.add_parser("snapshot", help="保存当前版本与关键配置快照以便快速回滚")
+    sp_snap.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    sp_snap.add_argument("--label", type=str, default="", help="快照标签")
+    sp_snap.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+
+    sp_rb = sub.add_parser("rollback-plan", help="生成基于最近快照的回滚指令")
+    sp_rb.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    sp_rb.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+
+    args = parser.parse_args()
+    target_dir = os.path.abspath(args.dir)
+    if not os.path.isdir(target_dir):
+        print(f"Error: Directory not found: {target_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.subcommand == "check":
+        try:
+            enabled_packs = parse_pack_selection(args.packs)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(2)
+
+        res = run_release_checks(
+            target_dir,
+            expected_version=args.version or None,
+            strict=not args.no_strict,
+            enabled_packs=enabled_packs,
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print("======================================================================")
+            print(f"  🚦 Java AI Local Guard 发版硬门禁检查 (v{VERSION})")
+            print("======================================================================")
+            print(f"  目标目录: {res['repo_path']} (版本: {res.get('target_version') or '-'})")
+            for c in res["checks"]:
+                print(f"  [{c['status']}] {c['name']}: {c['detail']}")
+            print("======================================================================")
+            print("  🎉 发版门禁通过！" if res["passed"] else "  🚫 发版门禁未通过，已阻断发布！")
+        sys.exit(0 if res["passed"] else 1)
+
+    if args.subcommand == "snapshot":
+        snap = save_release_snapshot(target_dir, label=args.label or None)
+        if args.json:
+            out = {k: v for k, v in snap.items() if k != "_path"}
+            out["snapshot_path"] = snap.get("_path")
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        else:
+            print(f"✅ 已保存发版快照: {snap.get('_path')}")
+            print(f"   版本: {snap.get('version') or '-'} | SHA: {snap.get('sha') or '-'} | 文件数: {len(snap.get('files', {}))}")
+        sys.exit(0)
+
+    # rollback-plan
+    plan = generate_rollback_plan(target_dir)
+    if args.json:
+        print(json.dumps(plan, indent=2, ensure_ascii=False))
+    else:
+        if not plan.get("has_snapshot"):
+            print(f"ℹ️ {plan.get('message')}")
+        else:
+            tgt = plan["rollback_target"]
+            print(f"# ⏪ 回滚预案 (目标快照: {tgt.get('label')} @ {tgt.get('timestamp')})")
+            print(f"- 目标版本: `{tgt.get('version') or '-'}` | 提交 SHA: `{tgt.get('sha') or '-'}`")
+            if plan.get("changed_config_files"):
+                print(f"- 变动配置文件: {', '.join(plan['changed_config_files'])}")
+            for cmd in plan.get("commands", []):
+                print(f"- 执行命令: `{cmd}`")
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

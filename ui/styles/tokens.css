@@ -1,0 +1,123 @@
+/* Design Tokens Single Source of Truth */
+:root {
+  --bg-canvas: #0b1017;
+  --bg-surface: #111824;
+  --bg-elevated: #17202e;
+  --bg-subtle: #1d2839;
+  --bg-hover: #223044;
+  --bg-code: #080c12;
+
+  --border-default: #263347;
+  --border-strong: #364761;
+
+  --text-primary: #edf2f7;
+  --text-secondary: #b8c5d6;
+  --text-muted: #8b9bb4;
+  --text-inverse: #091018;
+
+  --color-accent: #38bdf8;
+  --color-accent-soft: #102b3d;
+
+  --color-error: #f87171;
+  --color-error-bg: #2f1419;
+  --color-error-border: #7f1d1d;
+
+  --color-frozen: #f472b6;
+  --color-frozen-bg: #311726;
+  --color-frozen-border: #831843;
+
+  --color-warn: #fbbf24;
+  --color-warn-bg: #2c200d;
+  --color-warn-border: #78350f;
+
+  --color-ok: #34d399;
+  --color-ok-bg: #0e2a22;
+  --color-ok-border: #065f46;
+
+  --color-info: #60a5fa;
+  --color-info-bg: #13253f;
+  --color-info-border: #1e40af;
+
+  --color-pack-common: #2dd4bf;
+  --color-pack-common-bg: #0f2b2b;
+  --color-pack-common-border: #115e59;
+
+  --color-pack-team: #818cf8;
+  --color-pack-team-bg: #1c1f3d;
+  --color-pack-team-border: #3730a3;
+
+  --color-release-noise: #94a3b8;
+  --color-release-noise-bg: #1e293b;
+
+  --backdrop-scrim: #05080d99;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --shadow-elevated: 0 14px 36px #00000055;
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f4f7fb;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-subtle: #eef2f7;
+  --bg-hover: #e2e8f0;
+  --bg-code: #f1f5f9;
+
+  --border-default: #d8e1ec;
+  --border-strong: #b9c7d9;
+
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --text-inverse: #ffffff;
+
+  --color-accent: #0284c7;
+  --color-accent-soft: #e0f2fe;
+
+  --color-error: #dc2626;
+  --color-error-bg: #fef2f2;
+  --color-error-border: #fecaca;
+
+  --color-frozen: #be185d;
+  --color-frozen-bg: #fdf2f8;
+  --color-frozen-border: #fbcfe8;
+
+  --color-warn: #b45309;
+  --color-warn-bg: #fffbeb;
+  --color-warn-border: #fde68a;
+
+  --color-ok: #059669;
+  --color-ok-bg: #ecfdf5;
+  --color-ok-border: #a7f3d0;
+
+  --color-info: #2563eb;
+  --color-info-bg: #eff6ff;
+  --color-info-border: #bfdbfe;
+
+  --color-pack-common: #0f766e;
+  --color-pack-common-bg: #f0fdfa;
+  --color-pack-common-border: #99f6e4;
+
+  --color-pack-team: #4338ca;
+  --color-pack-team-bg: #eef2ff;
+  --color-pack-team-border: #c7d2fe;
+
+  --color-release-noise: #475569;
+  --color-release-noise-bg: #e2e8f0;
+
+  --backdrop-scrim: #0f172a66;
+  --shadow-elevated: 0 14px 36px #0f172a1f;
+}

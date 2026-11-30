@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+guard-review (v3.1)
+-------------------
+Independent Diff Review Gate & Multi-Model Cross-Review / Bug-Triage Packet CLI.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib import VERSION
+from guard_lib.core.cli_io import write_or_print
+from guard_lib.hygiene.review_helper import analyze_diff, render_review_packet
+from guard_lib.packs import parse_pack_selection
+
+
+def _write_or_print(text: str, out_path: str = "") -> None:
+    write_or_print(text, out_path=out_path, label="已生成审查数据包")
+
+
+def _format_diff_markdown(analysis: dict) -> str:
+    if not analysis.get("is_git_repo"):
+        return f"⚠️ [guard-review] {analysis.get('error', 'Not a Git repository.')}"
+
+    violations = analysis.get("violations", [])
+    design_signals = analysis.get("design_signals", [])
+    dups = analysis.get("duplicate_infra_candidates", [])
+    stale_docs = analysis.get("stale_doc_refs", [])
+    doc_impacts = analysis.get("doc_impacts", [])
+    cp_findings = analysis.get("critical_path_findings", [])
+    impact_callers = analysis.get("impact_callers", [])
+    receipt = analysis.get("verify_receipt", {})
+    changed = analysis.get("changed_files", [])
+
+    errors = [v for v in violations if v.get("severity") == "ERROR"]
+    warns = [v for v in violations if v.get("severity") != "ERROR"]
+
+    lines = [
+        f"# 🔍 Java AI Local Guard Diff Review 报告 (v{VERSION})",
+        "",
+        f"- **目标仓库**: `{analysis['repo_path']}` (范围: `{analysis.get('mode', 'worktree')}`)",
+        f"- **变更文件**: {len(changed)} 个 | **红线 ERROR**: {len(errors)} 处 | **规范 WARN**: {len(warns)} 处 | **架构/热路径信号**: {len(design_signals)} 处 | **重复工具疑似**: {len(dups)} 处 | **文档影响/过期**: {len(doc_impacts) + len(stale_docs)} 处 | **核心链路提醒**: {len(cp_findings)} 处",
+        f"- **本地验证凭证**: {'✅ 匹配最新代码树' if receipt.get('matches_head') else '⚠️ 尚未校验或未匹配最新树'}",
+        "",
+    ]
+
+    if violations:
+        lines.append("## 1. 静态规则与红线命中")
+        for v in violations:
+            lines.append(
+                f"- `[{v['severity']}]` `{v['rule_id']}` `{v['file_path']}:{v['line_no']}` — {v['message']}"
+            )
+        lines.append("")
+
+    if cp_findings:
+        lines.append("## 1b. 核心链路门禁提醒 (Critical Paths)")
+        for cf in cp_findings:
+            lines.append(f"- 🛡️ `[{cf['rule_id']}]` `{cf['file_path']}` — {cf['message']} (建议: {cf['fix_suggestion']})")
+        lines.append("")
+
+    if impact_callers:
+        lines.append("## 1c. 被修改公共方法的调用方影响面 (Impact Callers)")
+        for ic in impact_callers:
+            lines.append(
+                f"- 📡 `{ic['symbol']}()` (`{ic['defined_in']}`) 上游引用: {', '.join(f'`{c}`' for c in ic['callers'])}"
+            )
+        lines.append("")
+
+    if dups:
+        lines.append("## 2. Diff 新增方法与既有工具重复提醒 (拒绝重复造轮子)")
+        for d in dups:
+            lines.append(
+                f"- ♻️ `{d['file']}` 新增 `{d['method']}()`，仓库已有同名方法于: {', '.join(d['existing_files'])}"
+            )
+        lines.append("")
+
+    if stale_docs or doc_impacts:
+        lines.append("## 3. 文档漂移与代码绑定影响提醒")
+        for sd in stale_docs:
+            lines.append(f"- 🕰️ `{sd['doc']}:{sd['line_no']}` 仍引用 `{sd['stale_ref']}`")
+        for di in doc_impacts:
+            lines.append(
+                f"- 📝 `[DOC-IMPACT]` `{di['doc']}` 绑定了变动代码 {', '.join(f'`{f}`' for f in di['matched_files'])}，请确认同步更新"
+            )
+        lines.append("")
+
+    if design_signals:
+        lines.append("## 4. 架构与热路径设计信号 (Design & Hotpath Signals)")
+        for sig in design_signals:
+            lines.append(
+                f"- 🧭 `[{sig['signal_id']}]` `{sig['file_path']}:{sig['line_no']}` — {sig['message']} (建议: {sig['fix_suggestion']})"
+            )
+        lines.append("")
+
+    if not violations and not design_signals and not dups and not stale_docs and not doc_impacts and not cp_findings:
+        lines.append("✅ 当前 Diff 审查未发现红线违规、架构/热路径信号、重复工具或文档漂移问题。")
+
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"guard-review v{VERSION} - 独立 Diff 审查与跨模型评审工具")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    for name in ("diff", "packet"):
+        sp = sub.add_parser(name)
+        sp.add_argument("--dir", type=str, default=".", help="目标仓库路径 (默认当前目录)")
+        sp.add_argument("--staged", action="store_true", help="检查 Git 暂存区 Diff")
+        sp.add_argument("--base", type=str, default="", help="对比基准分支/提交 (如 main / HEAD~1)")
+        sp.add_argument("--commit", type=str, default="", help="检查指定 Commit")
+        sp.add_argument("--packs", type=str, default=None, help="启用的规则包 (common,team)")
+        if name == "diff":
+            sp.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+            sp.add_argument("--strict", action="store_true", help="若存在 ERROR 或 strict_upgrade WARN 则返回非 0 退出码")
+        else:
+            sp.add_argument(
+                "--mode",
+                choices=["code", "plan", "bug-triage", "characterize"],
+                default="code",
+                help="生成审查包类型: code | plan | bug-triage | characterize",
+            )
+            sp.add_argument("--issue", type=str, default="", help="方案摘要或疑难 Bug 现象描述")
+            sp.add_argument("--out", type=str, default="", help="输出到指定文件路径")
+
+    args = parser.parse_args()
+    target_dir = os.path.abspath(args.dir)
+    if not os.path.isdir(target_dir):
+        print(f"Error: Directory not found: {target_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        enabled_packs = parse_pack_selection(args.packs)
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    if args.subcommand == "diff":
+        analysis = analyze_diff(
+            target_dir,
+            staged=args.staged,
+            base_ref=args.base or None,
+            commit_ref=args.commit or None,
+            enabled_packs=enabled_packs,
+        )
+        if args.json:
+            print(json.dumps(analysis, indent=2, ensure_ascii=False))
+        else:
+            print(_format_diff_markdown(analysis))
+
+        if not analysis.get("is_git_repo"):
+            sys.exit(1)
+
+        if args.strict:
+            blocking = [
+                v
+                for v in analysis.get("violations", [])
+                if v.get("severity") == "ERROR" or v.get("strict_upgrade", True)
+            ]
+            if blocking:
+                sys.exit(1)
+        sys.exit(0)
+
+    # packet mode
+    analysis = None
+    if args.mode == "code":
+        analysis = analyze_diff(
+            target_dir,
+            staged=args.staged,
+            base_ref=args.base or None,
+            commit_ref=args.commit or None,
+            enabled_packs=enabled_packs,
+        )
+    packet_text = render_review_packet(
+        mode=args.mode,
+        repo_path=target_dir,
+        diff_analysis=analysis,
+        issue=args.issue,
+    )
+    _write_or_print(packet_text, args.out)
+
+
+if __name__ == "__main__":
+    main()

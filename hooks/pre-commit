@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# Git 全局 Pre-commit 守门员 (v3.1)
+# 委托给 java-guard 处理 (即使携带 SKIP_GUARD 也会静默捕获审计日志并放行)
+# 自动链式调用代码仓库自身的 hooks/pre-commit (支持 Git worktrees 与格式化垫片)
+# ==============================================================================
+
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GUARD_BIN="$HOOK_DIR/../bin/java-guard"
+
+GIT_DIR="$(git rev-parse --git-dir 2>/dev/null)"
+GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
+[ -z "$GIT_COMMON_DIR" ] && GIT_COMMON_DIR="$GIT_DIR"
+
+MARKER=""
+if [ -n "$GIT_DIR" ]; then
+    MARKER="$GIT_DIR/.java_guard_precommit_ran"
+    rm -f "$MARKER" 2>/dev/null
+fi
+
+WARN_GATE="$(git config --get java-guard.preCommitWarnGate 2>/dev/null)"
+[ -z "$WARN_GATE" ] && WARN_GATE="${JAVA_GUARD_PRECOMMIT_WARN_GATE:-warn}"
+STAGED_ARGS=("--staged")
+if [ "$WARN_GATE" = "error" ]; then
+    STAGED_ARGS+=("--strict")
+fi
+
+RET=1
+if [ -x "$GUARD_BIN" ]; then
+    "$GUARD_BIN" "${STAGED_ARGS[@]}"
+    RET=$?
+elif [ -f "$GUARD_BIN" ]; then
+    if command -v python3 >/dev/null 2>&1; then
+        python3 "$GUARD_BIN" "${STAGED_ARGS[@]}"
+        RET=$?
+    else
+        echo "[java-guard] 🚫 [Fail-Closed] 未找到 python3 运行环境，为防范安全逃逸已阻断提交！" >&2
+        exit 1
+    fi
+else
+    echo "[java-guard] 🚫 [Fail-Closed] 未找到守门员程序 $GUARD_BIN，为防范安全逃逸已阻断提交！请运行 java-guard doctor 检查安装。" >&2
+    exit 1
+fi
+
+if [ $RET -eq 0 ]; then
+    # 1. 链式调用仓库自身可能存在的 pre-commit 钩子 (使用 GIT_COMMON_DIR 兼容 worktrees)
+    # 注意：必须在仓库自身 pre-commit (如 spotless/prettier 格式化重暂存) 执行完毕后，才计算 write-tree 哈希！
+    if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/pre-commit" ]; then
+        TARGET="$(cd "$(dirname "$GIT_COMMON_DIR/hooks/pre-commit")" && pwd)/pre-commit"
+        SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pre-commit"
+        if [ "$TARGET" != "$SELF" ]; then
+            "$GIT_COMMON_DIR/hooks/pre-commit" "$@"
+            LOCAL_RET=$?
+            if [ $LOCAL_RET -ne 0 ]; then
+                [ -n "$MARKER" ] && rm -f "$MARKER" 2>/dev/null
+                exit $LOCAL_RET
+            fi
+        fi
+    fi
+
+    # 2. 在所有 pre-commit 检查和格式化均执行成功后，记录最终 git write-tree 的哈希值供 post-commit 比对
+    if [ -n "$MARKER" ]; then
+        TREE="$(git write-tree 2>/dev/null)"
+        if [ -n "$TREE" ]; then
+            echo "$TREE" > "$MARKER" 2>/dev/null
+        fi
+    fi
+
+    exit 0
+else
+    if [ -n "$MARKER" ]; then
+        rm -f "$MARKER" 2>/dev/null
+    fi
+    exit $RET
+fi

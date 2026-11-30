@@ -1,0 +1,449 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+guard-hygiene (v3.1)
+--------------------
+Repository entropy & long-term maintainability inspector:
+  - docs:      Broken links, stale/code-bound docs, bloated AGENTS.md maps, active plan lifecycle, --sync/--check
+  - tests:     Trivial/assertion-free tests, disabled tests, oversized test classes
+  - dup-utils: Duplicate Util/Helper classes/methods + content-based duplicate body hashing (Python/Java/TS)
+  - styles:    Repeated hardcoded hex colors & inline-style sprawl in UI files
+  - churn:     Recent git churn & rework hotspots (candidates for critical-paths.json)
+  - all:       Run all inspections
+  - init-repo: Generate concise (<=120 lines) AGENTS.md map (+ optional module map, plans, progress.json, ArchUnit, CI templates)
+"""
+
+import argparse
+import json
+import os
+import sys
+from typing import Any, Dict
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib import VERSION
+from guard_lib.core.cli_io import write_or_print
+from guard_lib.core.git_utils import detect_repo_java_stack
+from guard_lib.hygiene.churn_analyzer import analyze_churn
+from guard_lib.hygiene.doc_gardener import scan_docs
+from guard_lib.hygiene.infra_indexer import render_infra_index, scan_dup_utils
+from guard_lib.hygiene.style_auditor import scan_styles
+from guard_lib.hygiene.test_slimmer import scan_tests
+from guard_lib.packs.metadata import sync_rule_docs
+
+
+def _render_repo_agents_map(repo_path: str, dup_utils: Dict[str, Any], module_subpath: str = "") -> str:
+    """Generate a concise (<=120 lines) repository or module AGENTS.md map template."""
+    abs_repo = os.path.abspath(repo_path)
+    repo_name = os.path.basename(abs_repo) or "repo"
+    if module_subpath:
+        norm_mod = module_subpath.replace("\\", "/").strip("/")
+        title = f"# {repo_name}/{norm_mod} — 模块级 AGENTS 地图 (精简导航，严禁超过 120 行)"
+    else:
+        norm_mod = ""
+        title = f"# {repo_name} — AGENTS 地图 (精简导航，严禁超过 120 行)"
+
+    stack = detect_repo_java_stack(abs_repo)
+    pkg_json_path = os.path.join(abs_repo, "package.json")
+    has_node = os.path.isfile(pkg_json_path)
+
+    stack_parts = []
+    if stack.get("is_java_project"):
+        stack_parts.append(f"Java {stack.get('java_version', '1.8')}")
+        if stack.get("spring_boot_version"):
+            stack_parts.append(f"Spring Boot {stack['spring_boot_version']}")
+        if stack.get("dubbo_version"):
+            stack_parts.append(f"Dubbo {stack['dubbo_version']}")
+        if stack.get("mybatis_plus_version"):
+            stack_parts.append(f"MyBatis-Plus {stack['mybatis_plus_version']}")
+    if has_node:
+        stack_parts.append("Node / TypeScript")
+    if not stack_parts:
+        stack_parts.append("General Repository (请补充语言与框架版本)")
+
+    verify_cmd = "agent-verify --changed-tests" if stack.get("is_java_project") else "请填写局部测试命令"
+    utils = dup_utils.get("util_classes", [])[:8]
+
+    lines = [
+        title,
+        "",
+        "## 1. 技术栈与基座版本",
+        f"- **技术栈**: {' + '.join(stack_parts)}",
+        "- **护栏规则**: `java-guard --staged` (提交前自动检查) · `guard-review diff` (Diff 独立审查) · `java-guard ci --base origin/main` (CI 兜底)",
+        "",
+        "## 2. 开发与验证入口",
+        f"- **局部改动验证**: `{verify_cmd}`",
+        "- **整体验收回归**: `agent-verify --full-verify`（禁止局部微调时频繁全量重测）",
+        "- **仓库健康体检**: `guard-hygiene all --dir .` · `guard-hygiene churn --days 30`",
+        "",
+        "## 3. 既有基建与工具索引（新增工具方法前必查）",
+    ]
+    if utils:
+        for u in utils:
+            ms = ", ".join(f"`{m}()`" for m in u["methods"][:5]) or "-"
+            lines.append(f"- `{u['file']}` ({u['class']}): {ms}")
+    else:
+        lines.append("- 运行 `guard-hygiene dup-utils --dir . --emit-infra-index` 生成并维护既有工具索引。")
+
+    if norm_mod:
+        lines.extend(
+            [
+                "",
+                f"## 4. 模块 `{norm_mod}` 核心不变量与入口",
+                "- 请列出本模块的核心入口类、不可破坏的业务不变量与对应核心测试类。",
+                "- 若属于高风险链路，请同步登记至 `.java-guard/critical-paths.json`。",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "",
+                "## 4. 高频红线与沉淀规范（同类踩坑 ≥2 次立即追加至此）",
+                "- 修改前先阅读全局规范并按 `PLAN-TEMPLATE.md` 输出可读方案；复杂 Bug ≥2 轮未收敛执行置信度止损。",
+                "- 严禁新增 `fallback` 废弃分支、空 `catch`、硬编码环境 URL/IP 及无断言凑数单测。",
+                "- 核心链路登记于 `.java-guard/critical-paths.json`，改动前先补特征测试 (`guard-review packet --mode characterize`)。",
+                "",
+                "## 5. 发布与安全兜底",
+                "- 发布前执行 `guard-release check --dir .`；关键变更前执行 `guard-release snapshot` 保留回滚快照。",
+                "",
+            ]
+        )
+    return "\n".join(lines)
+
+
+def _scaffold_plans(target_dir: str) -> None:
+    """A5: Scaffold docs/plans/active/ and docs/plans/done/ lifecycle directories."""
+    for sub in ("active", "done"):
+        pdir = os.path.join(target_dir, "docs", "plans", sub)
+        os.makedirs(pdir, exist_ok=True)
+        keep = os.path.join(pdir, ".gitkeep")
+        if not os.path.exists(keep):
+            with open(keep, "w", encoding="utf-8") as fp:
+                fp.write("")
+    readme = os.path.join(target_dir, "docs", "plans", "README.md")
+    if not os.path.exists(readme):
+        with open(readme, "w", encoding="utf-8") as fp:
+            fp.write(
+                "# 执行方案生命周期管理 (Plans Lifecycle)\n\n"
+                "- `active/`: 进行中的技术方案（超过 30 天未更新将被 `guard-hygiene docs` 告警）。\n"
+                "- `done/`: 已上线并归档的历史方案。\n"
+            )
+    print(f"✅ 已初始化方案生命周期目录: {os.path.join(target_dir, 'docs', 'plans')}")
+
+
+def _scaffold_progress_json(target_dir: str) -> None:
+    """F2: Generate structured progress.json with default failing status for long-running tasks."""
+    dest = os.path.join(target_dir, "progress.json")
+    if os.path.exists(dest):
+        print(f"ℹ️ 已存在，跳过覆盖: {dest}")
+        return
+    template = {
+        "schema_version": "1.0",
+        "note": "默认 status 为 failing，仅在 verify_cmd 实测通过后才允许更新为 passing。",
+        "features": [
+            {
+                "id": "example-feature-1",
+                "description": "请替换为具体可验证交付项",
+                "status": "failing",
+                "verify_cmd": "agent-verify --changed-tests",
+                "verified_at": "",
+            }
+        ],
+    }
+    with open(dest, "w", encoding="utf-8") as fp:
+        json.dump(template, fp, indent=2, ensure_ascii=False)
+        fp.write("\n")
+    print(f"✅ 已生成结构化进度文件: {dest}")
+
+
+def _scaffold_archunit_template(target_dir: str) -> None:
+    """E1: Generate Java 8 compatible JUnit 4 ArchUnit template (with FreezingArchRule note)."""
+    dest = os.path.join(target_dir, ".java-guard", "templates", "ArchitectureGuardTest.java")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    content = """package com.example.arch;
+
+/*
+ * ArchUnit 架构防线模板 (E1 - JUnit 4 + Java 8 兼容)
+ * -----------------------------------------------------------------
+ * 依赖版本提示: 引入 archunit-junit4 前请锁定支持 Java 8 的版本 (如 1.3.0, Apache-2.0 协议)。
+ * 存量违规治理: 可使用 FreezingArchRule.freeze(rule) 冻结历史存量，仅阻断新增违规。
+ */
+
+import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.ImportOption;
+import com.tngtech.archunit.lang.ArchRule;
+import org.junit.Test;
+import org.springframework.transaction.annotation.Transactional;
+
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.methods;
+import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+
+public class ArchitectureGuardTest {
+
+    private static final String BASE_PACKAGE = "com.example";
+
+    @Test
+    public void transactionalMethodsShouldNotInvokeDubboReferences() {
+        JavaClasses classes = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPackages(BASE_PACKAGE);
+
+        // LSN-003: 事务内严禁同步调用 Dubbo @Reference 远程客户端
+        ArchRule rule = methods()
+                .that().areAnnotatedWith(Transactional.class)
+                .should().onlyCallMethodsThat(
+                        com.tngtech.archunit.base.DescribedPredicate.describe(
+                                "are not declared on Dubbo RPC client interfaces",
+                                m -> !m.getOwner().getSimpleName().endsWith("RpcService")
+                        )
+                );
+        rule.allowEmptyShould(true).check(classes);
+    }
+
+    @Test
+    public void logicLayerShouldNotDependOnDeprecatedPackages() {
+        JavaClasses classes = new ClassFileImporter()
+                .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
+                .importPackages(BASE_PACKAGE);
+
+        ArchRule rule = noClasses()
+                .should().dependOnClassesThat()
+                .resideInAnyPackage("jakarta..", "com.alibaba.dubbo..", "org.apache.rocketmq.client..");
+        rule.allowEmptyShould(true).check(classes);
+    }
+}
+"""
+    with open(dest, "w", encoding="utf-8") as fp:
+        fp.write(content)
+    print(f"✅ 已生成 ArchUnit (JUnit 4 / Java 8) 架构测试模板: {dest}")
+
+
+def _scaffold_ci_templates(target_dir: str) -> None:
+    """E5 + B6: Generate CI MR gate + critical-path PIT scmMutationCoverage & diff-cover templates."""
+    tpl_dir = os.path.join(target_dir, ".java-guard", "templates")
+    os.makedirs(tpl_dir, exist_ok=True)
+    ci_yml = os.path.join(tpl_dir, "ci-guard-gate.yml")
+    with open(ci_yml, "w", encoding="utf-8") as fp:
+        fp.write(
+            "# Java AI Local Guard CI 兜底与核心链路变异/覆盖率模板 (E5 + B6)\n"
+            "# 建议在 release/* 和主干保护分支设为 Required Check\n\n"
+            "stages:\n"
+            "  - guard\n"
+            "  - critical-verify\n\n"
+            "java_guard_mr_gate:\n"
+            "  stage: guard\n"
+            "  script:\n"
+            "    - java-guard ci --base \"origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-main}\" --format sarif > gl-sast-java-guard.sarif\n"
+            "    - java-guard ci --base \"origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-main}\"\n"
+            "  artifacts:\n"
+            "    when: always\n"
+            "    paths:\n"
+            "      - gl-sast-java-guard.sarif\n\n"
+            "# B6: 仅对核心链路跑 PIT 增量变异测试 + diff-cover (请锁定兼容 Java 8 的 pitest-maven 版本)\n"
+            "critical_path_mutation_and_diff_cover:\n"
+            "  stage: critical-verify\n"
+            "  script:\n"
+            "    - mvn test jacoco:report -q\n"
+            "    - mvn org.pitest:pitest-maven:scmMutationCoverage -DmutationThreshold=60 -DwithHistory=true\n"
+            "    - diff-cover target/site/jacoco/jacoco.xml --compare-branch=\"origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-main}\" --fail-under=80\n"
+        )
+    print(f"✅ 已生成 CI 兜底与核心链路变异测试模板: {ci_yml}")
+
+
+def _format_markdown_report(repo_path: str, results: Dict[str, Any], show_styles_empty: bool = False) -> str:
+    lines = [
+        f"# 🧹 Java AI Local Guard 仓库健康体检报告 (v{VERSION})",
+        "",
+        f"- **目标目录**: `{os.path.abspath(repo_path)}`",
+        "",
+    ]
+
+    if "docs" in results:
+        d = results["docs"]
+        code_stale = d.get("code_bound_stale_docs", [])
+        stale_plans = d.get("stale_active_plans", [])
+        lines.append("## 1. 文档巡检 (Doc Gardening)")
+        lines.append(
+            f"- 扫描 Markdown 文档: **{d['total_docs']}** 篇 | 断链/无效路径: **{len(d['broken_links'])}** 处 | 代码绑定过期: **{len(code_stale)}** 篇 | 疑似时间过期: **{len(d['stale_docs'])}** 篇 | 偏长(>300行): **{len(d['bloated_docs'])}** 篇 | 地图文档超限: **{len(d.get('bloated_maps', []))}** 篇"
+        )
+        for bm in d.get("bloated_maps", []):
+            lines.append(f"  - 🗺️ 地图文档过长 `{bm['file']}` ({bm['lines']} 行 > {bm['limit']} 行上限，建议拆分为独立细则文档)")
+        for bl in d["broken_links"][:15]:
+            lines.append(f"  - 🔗 断链 `{bl['file']}:{bl['line_no']}` -> `{bl['ref']}` ({bl['kind']})")
+        for cs in code_stale[:10]:
+            lines.append(
+                f"  - 📌 代码已变但绑定文档未更新 `{cs['file']}` (关联变动: {', '.join(cs['newer_code_files'])})"
+            )
+        for sd in d["stale_docs"][:10]:
+            lines.append(f"  - 🕰️ 疑似过期 `{sd['file']}` (滞后代码最新提交 {sd['lag_days']} 天)")
+        for sp in stale_plans[:10]:
+            lines.append(f"  - 📋 活跃方案超期未归档 `{sp['file']}` (已 {sp['age_days']} 天未更新，完成后请移至 `docs/plans/done/`)")
+        for bd in d["bloated_docs"][:10]:
+            lines.append(f"  - 📄 篇幅偏长 `{bd['file']}` ({bd['lines']} 行，建议瘦身避免撑爆 Agent 上下文)")
+        sprawl = d.get("plan_doc_sprawl", [])
+        if sprawl:
+            lines.append(f"  - 📚 历史方案文档堆积 ({len(sprawl)} 篇): {', '.join(sprawl[:6])}... 建议定期归档清理")
+        lines.append("")
+
+    if "tests" in results:
+        t = results["tests"]
+        lines.append("## 2. 测试瘦身巡检 (Test Slimming)")
+        lines.append(
+            f"- 扫描测试类: **{t['total_test_files']}** 个 | 低价值/无断言: **{len(t['trivial_findings'])}** 处 | 被禁用/跳过: **{len(t['disabled_findings'])}** 处 | 超大测试类: **{len(t['oversized_classes'])}** 个"
+        )
+        for tf in t["trivial_findings"][:15]:
+            lines.append(f"  - 🧪 低价值单测 `{tf['file']}:{tf['line_no']}` — {tf['snippet']}")
+        for df in t["disabled_findings"][:15]:
+            lines.append(f"  - 🚫 禁用/跳过 `{df['file']}:{df['line_no']}` — {df['snippet']}")
+        for oc in t["oversized_classes"][:10]:
+            lines.append(f"  - 📦 超大测试类 `{oc['file']}` ({oc['lines']} 行, {oc['test_methods']} 个 @Test)")
+        lines.append("")
+
+    if "dup_utils" in results:
+        u = results["dup_utils"]
+        dup_bodies = u.get("duplicate_bodies", [])
+        lines.append("## 3. 重复基建/工具类与内容重复巡检 (Duplicate Utils & Content Dedup)")
+        lines.append(
+            f"- 发现工具模块: **{u['total_utils']}** 个 | 同名模块冲突: **{len(u['duplicate_classes'])}** 组 | 跨模块重复方法: **{len(u['duplicate_methods'])}** 组 | 内容级重复函数体: **{len(dup_bodies)}** 组"
+        )
+        for dc in u["duplicate_classes"][:10]:
+            lines.append(f"  - ♻️ 同名工具 `{dc['class']}`: {', '.join(dc['files'])}")
+        for dm in u["duplicate_methods"][:15]:
+            lines.append(f"  - 🔁 重复方法 `{dm['method']}()`: 出现于 {', '.join(dm['files'])}")
+        for db in dup_bodies[:15]:
+            locs = ", ".join(f"`{o['file']}:{o['line_no']}` (`{o['name']}`)" for o in db["occurrences"][:4])
+            lines.append(f"  - 🧬 结构级重复函数体 [{db['lang']}]: {locs}")
+        lines.append("")
+
+    if "styles" in results:
+        s = results["styles"]
+        if show_styles_empty or s.get("total_ui_files", 0) > 0:
+            lines.append("## 4. UI 样式与设计令牌巡检 (Style & Token Audit)")
+            lines.append(
+                f"- 扫描 UI 文件: **{s['total_ui_files']}** 个 | 跨文件重复硬编码色值: **{len(s['repeated_colors'])}** 组 | 高密度内联样式文件: **{len(s['inline_style_files'])}** 个"
+            )
+            for rc in s["repeated_colors"][:10]:
+                lines.append(f"  - 🎨 硬编码色值 `{rc['color']}` 在 {rc['count']} 个文件重复出现: {', '.join(rc['files'][:5])}")
+            for isf in s["inline_style_files"][:10]:
+                lines.append(f"  - 🧩 内联样式过多 `{isf['file']}` ({isf['occurrences']} 处 `style={{{{...}}}}`，建议收敛为共享组件/样式)")
+            lines.append("")
+
+    if "churn" in results:
+        c = results["churn"]
+        lines.append(f"## 5. 代码 Churn 热点分析 (近 {c.get('days', 30)} 天)")
+        if not c.get("is_git_repo"):
+            lines.append(f"- ℹ️ {c.get('error', '非 Git 仓库')}")
+        else:
+            hs = c.get("hotspots", [])
+            lines.append(
+                f"- 统计提交数: **{c['total_commits']}** 次 | 涉及文件: **{c['all_files_count']}** 个 | 高频返工热点: **{len(hs)}** 个"
+            )
+            for item in hs[:15]:
+                lines.append(
+                    f"  - 🔥 `{item['file']}` ({item['commits']} 次提交, +{item['added']}/-{item['deleted']}, 返工比 {item['rework_ratio']})"
+                )
+            if hs:
+                lines.append("  - 💡 建议将上述高频热点与历史事故文件的交集优先纳入 `.java-guard/critical-paths.json`。")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"guard-hygiene v{VERSION} - 仓库熵增与长期可维护性巡检")
+    parser.add_argument(
+        "command",
+        nargs="?",
+        default="all",
+        choices=["docs", "tests", "dup-utils", "styles", "churn", "all", "init-repo"],
+        help="巡检维度或操作 (默认 all)",
+    )
+    parser.add_argument("--dir", type=str, default=".", help="待扫描目标仓库路径")
+    parser.add_argument("--stale-days", type=int, default=90, help="文档过期判断阈值天数 (默认 90)")
+    parser.add_argument("--bloat-lines", type=int, default=300, help="文档篇幅告警阈值行数 (默认 300)")
+    parser.add_argument("--map-max-lines", type=int, default=120, help="AGENTS.md/CLAUDE.md 地图上限行数 (默认 120)")
+    parser.add_argument("--days", type=int, default=30, help="churn 统计窗口天数 (默认 30)")
+    parser.add_argument("--min-commits", type=int, default=3, help="churn 热点最小提交次数阈值 (默认 3)")
+    parser.add_argument("--sync", action="store_true", help="配合 docs 使用: 根据代码规则表同步生成 rules/lessons-lint-mapping.md")
+    parser.add_argument("--check", action="store_true", help="配合 docs 使用: 校验生成文档块是否与代码一致，不一致返回非 0")
+    parser.add_argument("--module", type=str, default="", help="配合 init-repo 使用: 为指定子模块生成嵌套 AGENTS.md")
+    parser.add_argument("--with-plans", action="store_true", help="配合 init-repo 使用: 初始化 docs/plans/active & done 目录")
+    parser.add_argument("--with-progress", action="store_true", help="配合 init-repo 使用: 生成结构化 progress.json")
+    parser.add_argument("--archunit", action="store_true", help="配合 init-repo 使用: 生成 Java 8 兼容 ArchUnit JUnit 4 模板")
+    parser.add_argument("--ci-templates", action="store_true", help="配合 init-repo 使用: 生成 CI 兜底与 PIT/diff-cover 模板")
+    parser.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+    parser.add_argument("--emit-infra-index", action="store_true", help="生成既有基建单一信息源 Markdown 索引")
+    parser.add_argument("--out", type=str, default="", help="输出文件路径 (配合 --emit-infra-index 或 init-repo 使用)")
+    args = parser.parse_args()
+
+    target_dir = os.path.abspath(args.dir)
+    if not os.path.isdir(target_dir):
+        print(f"Error: Directory not found: {target_dir}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.command == "docs" and (args.sync or args.check):
+        res = sync_rule_docs(repo_path=target_dir, check_only=args.check and not args.sync)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            if res["updated"]:
+                print(f"✅ 已从代码规则元数据同步生成: {', '.join(res['updated'])}")
+            elif res["ok"]:
+                print(f"✅ 规则文档与代码元数据完全一致 ({', '.join(res['checked_files']) or '无待检查文件'})")
+            else:
+                print(
+                    f"❌ 规则文档与代码不一致: {', '.join(res['out_of_sync'])}。请运行 `guard-hygiene docs --sync --dir {target_dir}`。",
+                    file=sys.stderr,
+                )
+        sys.exit(0 if res["ok"] else 1)
+
+    if args.command == "init-repo":
+        scan_root = os.path.join(target_dir, args.module) if args.module else target_dir
+        dup_utils = scan_dup_utils(scan_root if os.path.isdir(scan_root) else target_dir)
+        out_path = args.out
+        if args.module and not out_path:
+            out_path = os.path.join(target_dir, args.module, "AGENTS.md")
+        write_or_print(_render_repo_agents_map(target_dir, dup_utils, module_subpath=args.module), out_path)
+        if args.with_plans:
+            _scaffold_plans(target_dir)
+        if args.with_progress:
+            _scaffold_progress_json(target_dir)
+        if args.archunit:
+            _scaffold_archunit_template(target_dir)
+        if args.ci_templates:
+            _scaffold_ci_templates(target_dir)
+        sys.exit(0)
+
+    results: Dict[str, Any] = {}
+    if args.command in ("docs", "all"):
+        results["docs"] = scan_docs(
+            target_dir,
+            stale_days=args.stale_days,
+            bloat_lines=args.bloat_lines,
+            map_max_lines=args.map_max_lines,
+        )
+    if args.command in ("tests", "all"):
+        results["tests"] = scan_tests(target_dir)
+    if args.command in ("dup-utils", "all") or args.emit_infra_index:
+        results["dup_utils"] = scan_dup_utils(target_dir)
+    if args.command in ("styles", "all"):
+        results["styles"] = scan_styles(target_dir)
+    if args.command == "churn":
+        results["churn"] = analyze_churn(target_dir, days=args.days, min_commits=args.min_commits)
+
+    if args.emit_infra_index:
+        write_or_print(render_infra_index(results["dup_utils"]), args.out)
+        sys.exit(0)
+
+    if args.json:
+        print(json.dumps({"dir": target_dir, "results": results}, indent=2, ensure_ascii=False))
+        sys.exit(0)
+
+    print(_format_markdown_report(target_dir, results, show_styles_empty=(args.command == "styles")))
+
+
+if __name__ == "__main__":
+    main()

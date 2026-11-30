@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# agent-verify: 专为 AI Agent 设计的分层、快速、受控本地验证脚本 (v3.1)
+# 支持:
+#   - 默认模式: 锁定 JDK 8 并执行变动模块 test-compile
+#   - --changed-tests: 分层测试，仅运行与当前变动类关联的单元测试 (*Test/*Tests/*IT)
+#   - --run-tests / --full-verify: 执行完整单元测试 (mvn test)
+#   - 验证通过后自动签发 .git/.java_guard_verified 凭证供 pre-push 门禁核验
+# ==============================================================================
+
+ALLOW_MODERN_JDK=0
+VERIFY_MODE="compile"   # compile | changed-tests | full
+FULL_REPO_VERIFY=0
+SINCE_REF=""
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --allow-modern-jdk)
+            ALLOW_MODERN_JDK=1
+            shift
+            ;;
+        --changed-tests)
+            VERIFY_MODE="changed-tests"
+            shift
+            ;;
+        --run-tests)
+            VERIFY_MODE="full"
+            shift
+            ;;
+        --full-verify)
+            VERIFY_MODE="full"
+            FULL_REPO_VERIFY=1
+            shift
+            ;;
+        --since)
+            if [ $# -lt 2 ]; then
+                echo "❌ [agent-verify 参数错误] --since 需要提供基准分支或提交引用。" >&2
+                exit 2
+            fi
+            SINCE_REF="$2"
+            shift 2
+            ;;
+        --help|-h)
+            echo "用法: agent-verify [--allow-modern-jdk] [--since <ref>] [--changed-tests | --run-tests | --full-verify]"
+            echo "  --allow-modern-jdk  允许非 JDK 8 环境执行验证"
+            echo "  --since <ref>       对比指定 Git 基准 (如 origin/master) 计算变动文件"
+            echo "  --changed-tests     仅运行与 Git 变动类匹配的单元测试 (分层测试，推荐局部开发使用)"
+            echo "  --run-tests         执行变动模块单元测试 (mvn test)"
+            echo "  --full-verify       执行全量回归单元测试 (mvn test，发版前使用)"
+            exit 0
+            ;;
+        *)
+            echo "⚠️  [agent-verify] 忽略未知参数: $1" >&2
+            shift
+            ;;
+    esac
+done
+
+# 1. 跨平台定位本地 JDK 8 (macOS / Linux)
+if [ -x "/usr/libexec/java_home" ]; then
+    JAVA8_HOME=$(/usr/libexec/java_home -v 1.8 2>/dev/null)
+    if [ -n "$JAVA8_HOME" ]; then
+        export JAVA_HOME="$JAVA8_HOME"
+    fi
+elif [ -n "$JAVA8_HOME" ] && [ -d "$JAVA8_HOME" ]; then
+    export JAVA_HOME="$JAVA8_HOME"
+else
+    for candidate in \
+        /usr/lib/jvm/java-8-openjdk* \
+        /usr/lib/jvm/java-1.8.0-openjdk* \
+        /usr/lib/jvm/jdk1.8.0* \
+        /usr/java/jdk1.8* \
+        /opt/jdk1.8*; do
+        if [ -d "$candidate" ] && [ -x "$candidate/bin/java" ]; then
+            export JAVA_HOME="$candidate"
+            break
+        fi
+    done
+fi
+
+if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+    export PATH="$JAVA_HOME/bin:$PATH"
+fi
+
+echo "==> [agent-verify] 当前使用的 JDK 版本:"
+CURRENT_JAVA_VER=$(java -version 2>&1 | head -n 1)
+echo "$CURRENT_JAVA_VER"
+
+if ! echo "$CURRENT_JAVA_VER" | grep -qE '1\.8|\"8[\.-]'; then
+    if [ $ALLOW_MODERN_JDK -eq 1 ]; then
+        echo "⚠️  [警告] 当前检测到的 JDK 版本非 Java 8！因携带 --allow-modern-jdk 已跳过硬阻断。"
+    else
+        echo "❌ [agent-verify 失败] 当前检测到的 JDK 版本为 [$CURRENT_JAVA_VER]，非标准 Java 8 (1.8)！" >&2
+        echo "    本系统要求 Java 8 编译基座，以杜绝现代 Java 9+ API 在运行时引发 NoSuchMethodError 事故。" >&2
+        echo "    处置方案:" >&2
+        echo "    1. 安装 JDK 8 并设置 JAVA_HOME / JAVA8_HOME 环境变量；" >&2
+        echo "    2. 如确需临时放行现代 JDK，请执行: agent-verify --allow-modern-jdk" >&2
+        exit 1
+    fi
+fi
+
+# 2. 检查是否有 pom.xml
+if [ ! -f "pom.xml" ]; then
+    echo "==> [agent-verify] 当前目录未发现 pom.xml，跳过 Maven 验证。"
+    exit 0
+fi
+
+# 3. 收集 Git 变动文件与变动模块 (兼容 macOS Bash 3.2，不使用关联数组)
+VALID_MODULES=()
+if [ -n "$SINCE_REF" ]; then
+    CHANGED_FILES=$( (git diff --name-only "${SINCE_REF}...HEAD" 2>/dev/null; git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null) | sort -u )
+else
+    CHANGED_FILES=$( (git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null; git diff --name-only 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null) | sort -u )
+    if [ -z "$CHANGED_FILES" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        # 已提交但未推送时，回退扫描未推送提交或最新提交的变动文件
+        if git rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
+            CHANGED_FILES=$(git diff --name-only '@{u}..HEAD' 2>/dev/null | sort -u)
+        fi
+        if [ -z "$CHANGED_FILES" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+            CHANGED_FILES=$(git diff-tree --root --no-commit-id --name-only -r HEAD 2>/dev/null | sort -u)
+        fi
+    fi
+fi
+
+for file in $CHANGED_FILES; do
+    dir=$(dirname "$file")
+    while [ "$dir" != "." ] && [ "$dir" != "/" ] && [ -n "$dir" ]; do
+        if [ -f "$dir/pom.xml" ]; then
+            already_seen=0
+            for vm in "${VALID_MODULES[@]}"; do
+                if [ "$vm" = "$dir" ]; then
+                    already_seen=1
+                    break
+                fi
+            done
+            if [ $already_seen -eq 0 ]; then
+                VALID_MODULES+=("$dir")
+            fi
+            break
+        fi
+        dir=$(dirname "$dir")
+    done
+done
+
+# 4. 计算关联测试类与文件路径 (用于 --changed-tests 与核心链路凭证核验)
+TEST_CLASSES_CSV=""
+TEST_FILES_CSV=""
+if [ "$VERIFY_MODE" = "changed-tests" ] && [ -n "$CHANGED_FILES" ]; then
+    MATCHED_META=$(python3 -c '
+import os, sys
+
+changed = [line.strip() for line in sys.stdin if line.strip().endswith(".java")]
+modules = sys.argv[1:]
+matched_classes = set()
+matched_files = set()
+
+search_roots = modules if modules else ["."]
+for f in changed:
+    norm_f = f.replace("\\", "/").lstrip("./")
+    base = os.path.basename(norm_f)
+    stem = base[:-5]
+    if stem.endswith(("Test", "Tests", "IT")):
+        matched_classes.add(stem)
+        matched_files.add(norm_f)
+        continue
+    for root in search_roots:
+        test_dir = os.path.join(root, "src", "test", "java")
+        if not os.path.isdir(test_dir):
+            continue
+        for dp, _dns, fns in os.walk(test_dir):
+            for fn in fns:
+                if not fn.endswith(".java"):
+                    continue
+                tstem = fn[:-5]
+                if tstem.endswith(("Test", "Tests", "IT")) and stem in tstem:
+                    matched_classes.add(tstem)
+                    rel = os.path.relpath(os.path.join(dp, fn), ".").replace("\\", "/")
+                    matched_files.add(rel)
+
+print(",".join(sorted(matched_classes)))
+print(",".join(sorted(matched_files)))
+' "${VALID_MODULES[@]}" <<< "$CHANGED_FILES" 2>/dev/null)
+    TEST_CLASSES_CSV=$(echo "$MATCHED_META" | sed -n '1p')
+    TEST_FILES_CSV=$(echo "$MATCHED_META" | sed -n '2p')
+fi
+
+export ALLOW_FULL_MVN=1
+export ALLOW_FULL_TEST=1
+
+MVN_STATUS=0
+RAN_TESTS=0
+if [ "$VERIFY_MODE" = "changed-tests" ]; then
+    if [ -n "$TEST_CLASSES_CSV" ]; then
+        RAN_TESTS=1
+        if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+            MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+            echo "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
+            mvn test -pl "$MODULE_LIST" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+            MVN_STATUS=$?
+        else
+            echo "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
+            mvn test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+            MVN_STATUS=$?
+        fi
+    else
+        echo "==> [agent-verify] 未匹配到与改动类直接关联的 *Test.java，回退执行增量 test-compile..."
+        if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+            MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+            mvn test-compile -pl "$MODULE_LIST" -am -q
+            MVN_STATUS=$?
+        else
+            mvn test-compile -q
+            MVN_STATUS=$?
+        fi
+    fi
+elif [ "$VERIFY_MODE" = "full" ]; then
+    RAN_TESTS=1
+    if [ ${#VALID_MODULES[@]} -gt 0 ] && [ "$FULL_REPO_VERIFY" -ne 1 ]; then
+        MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+        echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行模块单元测试..."
+        mvn test -pl "$MODULE_LIST" -am -q
+        MVN_STATUS=$?
+    else
+        echo "==> [agent-verify] 执行全量单元测试 (mvn test -q)..."
+        mvn test -q
+        MVN_STATUS=$?
+    fi
+else
+    if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+        MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+        echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行多模块增量测试编译检查..."
+        mvn test-compile -pl "$MODULE_LIST" -am -q
+        MVN_STATUS=$?
+    else
+        echo "==> [agent-verify] 执行全局快速测试编译检查 (静默模式)..."
+        mvn test-compile -q
+        MVN_STATUS=$?
+    fi
+fi
+
+if [ $MVN_STATUS -eq 0 ]; then
+    # 签发本地验证凭证 (.git/.java_guard_verified) 供 pre-push 门禁核验 (同时记录暂存树与工作区树哈希及已跑测试)
+    GIT_DIR=$(git rev-parse --git-dir 2>/dev/null)
+    if [ -n "$GIT_DIR" ] && [ -d "$GIT_DIR" ]; then
+        TREE_HASH=$(git write-tree 2>/dev/null)
+        WORKTREE_TREE=""
+        TMP_IDX=$(mktemp 2>/dev/null || mktemp -t 'guard-idx')
+        if [ -n "$TMP_IDX" ]; then
+            rm -f "$TMP_IDX"
+            (GIT_INDEX_FILE="$TMP_IDX" git read-tree HEAD >/dev/null 2>&1 || true)
+            if GIT_INDEX_FILE="$TMP_IDX" git add -A >/dev/null 2>&1; then
+                WORKTREE_TREE=$(GIT_INDEX_FILE="$TMP_IDX" git write-tree 2>/dev/null || echo "")
+            fi
+            rm -f "$TMP_IDX"
+        fi
+        HEAD_SHA=$(git rev-parse HEAD 2>/dev/null || echo "")
+        MODULE_STR=$(IFS=, ; echo "${VALID_MODULES[*]}")
+        python3 -c '
+import json, datetime, sys
+receipt = {
+    "tree": sys.argv[1],
+    "worktree_tree": sys.argv[2],
+    "head": sys.argv[3],
+    "mode": sys.argv[4],
+    "modules": [m for m in sys.argv[5].split(",") if m],
+    "test_classes": [c for c in sys.argv[6].split(",") if c],
+    "executed_test_files": [f for f in sys.argv[7].split(",") if f],
+    "ran_tests": sys.argv[8] == "1",
+    "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+}
+with open(sys.argv[9], "w", encoding="utf-8") as fp:
+    json.dump(receipt, fp, ensure_ascii=False, indent=2)
+' "$TREE_HASH" "$WORKTREE_TREE" "$HEAD_SHA" "$VERIFY_MODE" "$MODULE_STR" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" "$RAN_TESTS" "$GIT_DIR/.java_guard_verified" 2>/dev/null || true
+    fi
+
+    echo "✅ ==> [agent-verify] 本地代码验证通过！(mode=$VERIFY_MODE)"
+    exit 0
+else
+    echo "❌ ==> [agent-verify] 验证失败 (mode=$VERIFY_MODE)，请检查上方日志并纠错。"
+    exit $MVN_STATUS
+fi

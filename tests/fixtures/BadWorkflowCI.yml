@@ -1,0 +1,12 @@
+name: CI Build
+on: [push]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v2
+      - name: Build and Upload
+        run: |
+          # LSN-004: CI 脚本误带 --upload 参数
+          npm run build --upload

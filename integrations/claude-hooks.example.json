@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/joshchen/Desktop/java-ai-guard/bin/guard-agent-hook --client claude --event pre-tool-use"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/Users/joshchen/Desktop/java-ai-guard/bin/guard-agent-hook --client claude --event post-tool-use"
+          }
+        ]
+      }
+    ]
+  }
+}

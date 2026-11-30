@@ -1,0 +1,13 @@
+.DS_Store
+__MACOSX/
+__pycache__/
+*.py[cod]
+*$py.class
+audit/*.jsonl
+audit/archive/*.jsonl
+audit/prompts/
+.git_hooks_path_backup
+.env_backups/
+.java_guard_releases/
+.ruff_cache/
+.mypy_cache/

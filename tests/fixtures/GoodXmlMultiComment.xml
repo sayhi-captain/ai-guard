@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.example.mapper.OrderMapper">
+
+    <!--
+        历史遗留注释说明：
+        历史上曾使用 FOR UPDATE 行级排他锁:
+        SELECT * FROM t_order WHERE order_id = #{orderId} FOR UPDATE;
+        由于容易引发锁等待与死锁，现已全面改造为 CAS 条件版本号乐观更新。
+    -->
+    <select id="selectOrderById" resultType="com.example.model.Order">
+        SELECT order_id, order_no, amount, version
+        FROM t_order
+        WHERE order_id = #{orderId}
+    </select>
+
+</mapper>

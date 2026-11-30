@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Guard Audit (guard-audit) v3.1
+------------------------------
+AI Agent 与人类主动会话巡检工具。
+1. 读取 audit/ 下的结构化日志 (interceptions.jsonl, bypasses.jsonl, lessons.jsonl, agent_hooks.jsonl)
+2. 按规则包 (common vs team) 统计拦截、人工豁免与 release 噪声区分
+3. 自动识别“同类问题重复出现 >=2 次”的高频踩坑聚簇，生成沉淀规则建议
+4. 支持 --record-lesson 记录人工 Review 发现的逻辑踩坑
+"""
+
+import argparse
+import json
+import os
+import sys
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib import VERSION
+from guard_lib.core.audit import get_audit_dir, record_manual_lesson
+from guard_lib.core.audit_analytics import (
+    archive_audit_logs,
+    build_promote_lesson,
+    compute_repeated_clusters,
+    generate_markdown_report,
+    load_jsonl,
+    parse_since,
+)
+from guard_lib.core.models import COLOR_GREEN, COLOR_RESET
+from guard_lib.packs import get_rule_pack_map
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"Guard Audit v{VERSION} - 巡检与规则沉淀分析工具")
+    parser.add_argument("--json", action="store_true", help="以 JSON 格式输出原始统计数据与聚簇结果")
+    parser.add_argument("--clear-logs", action="store_true", help="归档/清空当前审计日志")
+    parser.add_argument("--since", type=str, help="按时间窗口过滤审计日志 (如 30m, 24h, 7d, 2w, YYYY-MM-DD)")
+    parser.add_argument("--record-lesson", nargs=2, metavar=("TAG", "SUMMARY"), help="记录一次人工/Review 踩坑 (累计 >=2 次将触发自动沉淀建议)")
+    parser.add_argument("--promote-lesson", type=str, metavar="TAG", help="基于已记录的踩坑标签生成 AGENTS.md 规则条目与静态规则骨架")
+    parser.add_argument("--scope", choices=["common", "team"], default="team", help="踩坑归属包 (common 公共 / team 团队，配合 --record-lesson 使用)")
+    parser.add_argument("--repo", type=str, help="指定目标仓库路径 (配合 --record-lesson 使用)")
+    parser.add_argument("--include-test", action="store_true", help="统计时包含 source=test 的临时/测试仓库记录 (默认仅统计真实仓库)")
+    args = parser.parse_args()
+
+    audit_dir = get_audit_dir()
+    intercept_log = os.path.join(audit_dir, "interceptions.jsonl")
+    bypass_log = os.path.join(audit_dir, "bypasses.jsonl")
+    lesson_log = os.path.join(audit_dir, "lessons.jsonl")
+
+    if args.promote_lesson:
+        promo = build_promote_lesson(args.promote_lesson, audit_dir=audit_dir)
+        if not promo:
+            print(f"Error: No recorded lessons found for tag '{args.promote_lesson}' in {lesson_log}.", file=sys.stderr)
+            sys.exit(1)
+        print(promo["full_markdown"])
+        sys.exit(0)
+
+    if args.record_lesson:
+        tag, summary = args.record_lesson
+        rec = record_manual_lesson(tag, summary, scope=args.scope, repo_path=args.repo)
+        print(f"{COLOR_GREEN}✅ 已记录踩坑事件 [{rec['scope']}] {rec['tag']}: {rec['summary']}{COLOR_RESET}")
+        all_lessons = load_jsonl(lesson_log)
+        same_tag = [ls for ls in all_lessons if ls.get("tag") == rec["tag"]]
+        if len(same_tag) >= 2:
+            print(
+                f"⚠️  [沉淀触发] 标签 '{rec['tag']}' 已累计出现 {len(same_tag)} 次！请立即将其固化为 rules/{rec['scope']}/ 规范或静态规则。"
+            )
+        sys.exit(0)
+
+    if args.clear_logs:
+        archived_files = archive_audit_logs(audit_dir=audit_dir)
+        if archived_files:
+            print(f"{COLOR_GREEN}✅ 历史审计日志已安全归档并重置：{COLOR_RESET}")
+            for af in archived_files:
+                print(f"   📦 归档路径: {af}")
+        else:
+            print(f"{COLOR_GREEN}✅ 审计日志已重置（无历史数据需要归档）。{COLOR_RESET}")
+        sys.exit(0)
+
+    try:
+        since_cutoff = parse_since(args.since) if args.since else None
+    except ValueError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    if args.json:
+        from guard_lib.core.audit_analytics import resolve_record_source
+
+        interceptions = load_jsonl(intercept_log, since_cutoff=since_cutoff)
+        bypasses = load_jsonl(bypass_log, since_cutoff=since_cutoff)
+        lessons = load_jsonl(lesson_log, since_cutoff=since_cutoff)
+        if not args.include_test:
+            interceptions = [r for r in interceptions if resolve_record_source(r) != "test"]
+            bypasses = [r for r in bypasses if resolve_record_source(r) != "test"]
+            lessons = [r for r in lessons if resolve_record_source(r) != "test"]
+        clusters = compute_repeated_clusters(interceptions, bypasses, lessons, get_rule_pack_map())
+        print(
+            json.dumps(
+                {
+                    "since": args.since,
+                    "include_test": args.include_test,
+                    "cutoff": since_cutoff.strftime("%Y-%m-%d %H:%M:%S") if since_cutoff else None,
+                    "interceptions": interceptions,
+                    "bypasses": bypasses,
+                    "lessons": lessons,
+                    "repeated_clusters": clusters,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+        )
+        sys.exit(0)
+
+    report = generate_markdown_report(
+        since_cutoff=since_cutoff,
+        since_str=args.since,
+        audit_dir=audit_dir,
+        include_test=args.include_test,
+    )
+    print(report)
+
+
+if __name__ == "__main__":
+    main()

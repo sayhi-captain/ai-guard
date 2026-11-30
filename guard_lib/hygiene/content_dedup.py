@@ -24,6 +24,7 @@ from guard_lib.core.git_utils import (
 )
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.tokenizer import mask_comments
+from guard_lib.packs.common.ai_hygiene_rules import _find_matching_brace
 
 _JAVA_METHOD_HEADER_RE = re.compile(
     r"(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?(?:synchronized\s+)?"
@@ -141,35 +142,6 @@ def _extract_python_function_hashes(
             }
         )
     return items
-
-
-def _find_matching_brace(content: str, brace_start: int) -> int:
-    depth = 0
-    in_str = False
-    in_char = False
-    escape = False
-    for i in range(brace_start, len(content)):
-        c = content[i]
-        if escape:
-            escape = False
-            continue
-        if c == "\\":
-            escape = True
-            continue
-        if not in_char and c == '"':
-            in_str = not in_str
-            continue
-        if not in_str and c == "'":
-            in_char = not in_char
-            continue
-        if not in_str and not in_char:
-            if c == "{":
-                depth += 1
-            elif c == "}":
-                depth -= 1
-                if depth == 0:
-                    return i
-    return -1
 
 
 def _normalize_c_like_body(body: str) -> str:

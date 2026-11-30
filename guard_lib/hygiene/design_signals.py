@@ -29,6 +29,7 @@ from guard_lib.core.models import Violation
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.scanner import extract_line_suppressions
 from guard_lib.core.tokenizer import is_logger_or_exception_context, mask_comments
+from guard_lib.packs.common.ai_hygiene_rules import is_java_test_file as _is_java_test_path
 
 _DATA_OR_TEST_FILE_RE = re.compile(
     r"(?:Registry|Config|Properties|Spec|Lexicon|Normalizer|Helper|Util|Utils|"
@@ -81,17 +82,6 @@ _REFLECTION_ANNOT_RE = re.compile(
     r"@(?:PostConstruct|PreDestroy|Scheduled|EventListener|TransactionalEventListener|"
     r"Bean|Async|InitBinder|ExceptionHandler|ModelAttribute|Pointcut|Around|Before|After)\b"
 )
-
-
-def _is_java_test_path(file_path: str) -> bool:
-    norm = file_path.replace("\\", "/")
-    base = os.path.basename(norm)
-    if not base.endswith(".java"):
-        return False
-    if "/src/test/" in norm or norm.startswith("src/test/"):
-        return True
-    stem = base[:-5]
-    return stem.endswith("Test") or stem.endswith("Tests") or stem.endswith("IT")
 
 
 def _leading_indent(line: str) -> int:

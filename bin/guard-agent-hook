@@ -4,6 +4,7 @@
 guard-agent-hook (v3.1)
 -----------------------
 Thin CLI entrypoint backed by guard_lib.agent_hook.handler.
+Wraps startup imports in Safe Mode so transient refactors never deadlock the IDE hook.
 """
 
 import os
@@ -13,7 +14,15 @@ BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file_
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
-from guard_lib.agent_hook.handler import main  # noqa: E402
+try:
+    from guard_lib.agent_hook.handler import main  # noqa: E402
+except Exception as exc:
+    if "--client" in sys.argv and "antigravity" in sys.argv:
+        sys.stdout.write("{}\n")
+        sys.stdout.flush()
+    else:
+        sys.stderr.write(f"[ai-guard safe-mode] guard-agent-hook import failed: {exc}\n")
+    sys.exit(0)
 
 if __name__ == "__main__":
     sys.exit(main())

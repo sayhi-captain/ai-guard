@@ -3,7 +3,7 @@
 Code Churn Hotspot Analyzer (D4)
 --------------------------------
 Uses `git log --since=<days> --numstat` to identify files repeatedly rewritten
-within a short window — ideal candidates for `.java-guard/critical-paths.json`
+within a short window — ideal candidates for `.ai-guard/critical-paths.json`
 and for spotting AI rework / instability hotspots.
 """
 

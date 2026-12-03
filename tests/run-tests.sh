@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# java-guard 规则自检测试套件 (包含基础技术栈与 LSN-001~LSN-012 事故规则)
+# ai-guard 规则自检测试套件 (包含基础技术栈与 LSN-001~LSN-012 事故规则)
 # ==============================================================================
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GUARD="$DIR/../bin/java-guard"
+GUARD="$DIR/../bin/ai-guard"
 HOOK_DIR="$DIR/../hooks"
 
 # 审计日志环境隔离: 创建临时测试审计目录，杜绝自检测试污染生产 audit/ 目录
 TEST_AUDIT_DIR=$(mktemp -d 2>/dev/null || mktemp -d -t 'guard-audit-test')
-export JAVA_GUARD_AUDIT_DIR="$TEST_AUDIT_DIR"
+export AI_GUARD_AUDIT_DIR="$TEST_AUDIT_DIR"
 trap 'rm -rf "$TEST_AUDIT_DIR" 2>/dev/null' EXIT
 
 echo "=================================================="
-echo "开始运行 java-guard 规则自检测试套件 (v3.1)..."
+echo "开始运行 ai-guard 规则自检测试套件 (v3.1)..."
 echo "=================================================="
 
 FAILED=0
@@ -743,7 +743,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-echo -n "测试 77 [环境自检: java-guard doctor 正常执行且返回码为 0]: "
+echo -n "测试 77 [环境自检: ai-guard doctor 正常执行且返回码为 0]: "
 "$GUARD" doctor >/dev/null 2>&1
 ret_77=$?
 if [ $ret_77 -eq 0 ]; then
@@ -844,15 +844,19 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-echo -n "测试 80 [分包列表: java-guard --list-packs --format json 返回 common(public) 与 team(team)]: "
+echo -n "测试 80 [分包列表: ai-guard --list-packs --format json 返回 core/java/team 三层分包]: "
 python3 -c '
 import subprocess, json
 res = subprocess.run(["'"$GUARD"'", "--list-packs", "--format", "json"], capture_output=True, text=True, check=True)
 data = json.loads(res.stdout)
 packs = {p["name"]: p for p in data["packs"]}
-assert packs["common"]["scope"] == "public"
+assert packs["core"]["scope"] == "core"
+assert packs["java"]["scope"] == "language"
 assert packs["team"]["scope"] == "team"
-assert "AI-HYGIENE-001-TRIVIAL-TEST" in packs["common"]["rule_ids"]
+assert "AI-HYGIENE-001-TRIVIAL-TEST" in packs["core"]["rule_ids"]
+assert "SECURITY-001-HARDCODED-SECRET" in packs["core"]["rule_ids"]
+assert "LEGACY-001-SYNTAX" in packs["java"]["rule_ids"]
+assert "SECURITY-002-UNSAFE-DESERIALIZATION" in packs["java"]["rule_ids"]
 assert "LEGACY-013-ROCKETMQ-CLIENT-MIX" in packs["team"]["rule_ids"]
 ' >/dev/null 2>&1
 if [ $? -eq 0 ]; then
@@ -1009,17 +1013,17 @@ with tempfile.TemporaryDirectory() as td:
     payload = f"refs/heads/master {local_sha} refs/heads/master 0000000000000000000000000000000000000000\n"
 
     # 1. warn 模式无凭证 -> 告警放行
-    run(["git", "config", "java-guard.verifyGate", "warn"], repo)
+    run(["git", "config", "ai-guard.verifyGate", "warn"], repo)
     r_warn = subprocess.run([hook, "origin", bare], cwd=repo, input=payload, capture_output=True, text=True)
     assert r_warn.returncode == 0 and "pre-push 验证提醒" in r_warn.stderr
 
     # 2. error 模式无凭证 -> 阻断
-    run(["git", "config", "java-guard.verifyGate", "error"], repo)
+    run(["git", "config", "ai-guard.verifyGate", "error"], repo)
     r_err = subprocess.run([hook, "origin", bare], cwd=repo, input=payload, capture_output=True, text=True)
     assert r_err.returncode == 1 and "pre-push 验证门禁阻断" in r_err.stderr
 
     # 3. 写入匹配 tree 的凭证后 -> error 模式放行
-    with open(os.path.join(repo, ".git", ".java_guard_verified"), "w") as fp:
+    with open(os.path.join(repo, ".git", ".ai_guard_verified"), "w") as fp:
         json.dump({"tree": local_tree, "head": local_sha, "mode": "changed-tests"}, fp)
     r_ok = subprocess.run([hook, "origin", bare], cwd=repo, input=payload, capture_output=True, text=True)
     assert r_ok.returncode == 0
@@ -1087,7 +1091,7 @@ python3 -c '
 import subprocess, json, os, tempfile
 with tempfile.TemporaryDirectory() as ad:
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = ad
+    env["AI_GUARD_AUDIT_DIR"] = ad
     audit_bin = "'"$DIR"'/../bin/guard-audit"
     r1 = subprocess.run([audit_bin, "--record-lesson", "APOLLO_PARAM", "方法参数注入@Value", "--scope", "common"], env=env, capture_output=True, text=True, check=True)
     assert "沉淀触发" not in r1.stdout
@@ -1198,7 +1202,7 @@ for cmd in allow_cmds:
     out = json.loads(r.stdout)
     assert out["decision"] == "allow", f"Expected allow for {cmd}, got {out}"
 
-# External cwd cannot edit java-ai-guard hooks
+# External cwd cannot edit ai-guard hooks
 p_tamper = json.dumps({
     "hookEventName": "PreToolUse",
     "cwd": "/tmp",
@@ -1274,7 +1278,7 @@ with tempfile.TemporaryDirectory() as td:
     run(["git", "init", repo], td)
     run(["git", "config", "user.name", "test"], repo)
     run(["git", "config", "user.email", "test@example.com"], repo)
-    run(["git", "config", "java-guard.verifyGate", "error"], repo)
+    run(["git", "config", "ai-guard.verifyGate", "error"], repo)
     run(["git", "remote", "add", "origin", bare], repo)
 
     with open(os.path.join(repo, "pom.xml"), "w") as fp: fp.write("<project/>\n")
@@ -1289,7 +1293,7 @@ with tempfile.TemporaryDirectory() as td:
     with open(os.path.join(repo, "mod-a", "src", "main", "java", "com", "a", "OrderService.java"), "w") as fp:
         fp.write("package com.a; public class OrderService {}\n")
     run([verify_bin, "--allow-modern-jdk", "--changed-tests"], repo, env=env)
-    with open(os.path.join(repo, ".git", ".java_guard_verified")) as fp:
+    with open(os.path.join(repo, ".git", ".ai_guard_verified")) as fp:
         rec = json.load(fp)
     assert rec.get("worktree_tree") and "OrderServiceTest" in rec.get("test_classes", [])
 
@@ -1329,7 +1333,7 @@ with tempfile.TemporaryDirectory() as td:
     run(["git", "init", repo], td)
     run(["git", "config", "user.name", "test"], repo)
     run(["git", "config", "user.email", "test@example.com"], repo)
-    run(["git", "config", "java-guard.verifyGate", "error"], repo)
+    run(["git", "config", "ai-guard.verifyGate", "error"], repo)
     run(["git", "remote", "add", "origin", bare], repo)
 
     with open(os.path.join(repo, "pom.xml"), "w") as fp: fp.write("<project/>\n")
@@ -1468,7 +1472,7 @@ with tempfile.TemporaryDirectory() as td:
         json.dump({"name": "demo", "version": "1.0.0"}, fp)
     with open(os.path.join(td, "CHANGELOG.md"), "w") as fp:
         fp.write("## 1.0.0\n- init\n")
-    with open(os.path.join(td, ".java-guard-release.json"), "w") as fp:
+    with open(os.path.join(td, ".ai-guard-release.json"), "w") as fp:
         json.dump({
             "version_files": ["package.json"],
             "changelog_file": "CHANGELOG.md",
@@ -1524,7 +1528,7 @@ import subprocess, json, os, tempfile
 audit_bin = "'"$DIR"'/../bin/guard-audit"
 with tempfile.TemporaryDirectory() as ad:
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = ad
+    env["AI_GUARD_AUDIT_DIR"] = ad
     with open(os.path.join(ad, "interceptions.jsonl"), "w") as fp:
         fp.write(json.dumps({"timestamp": "2026-11-26 10:00:00", "rule_id": "LEGACY-003-JUNIT5", "pack": "common"}) + "\n")
     with open(os.path.join(ad, "bypasses.jsonl"), "w") as fp:
@@ -1557,7 +1561,7 @@ echo "=================================================="
 # 106-110: Phase 1 本机治理驾驶舱 (doctor JSON, hook 遥测, 审计聚合, HTTP 安全与 UI 自检)
 # ==============================================================================
 
-echo -n "测试 106 [结构化诊断: java-guard doctor --json 返回完整状态且退出码为 0]: "
+echo -n "测试 106 [结构化诊断: ai-guard doctor --json 返回完整状态且退出码为 0]: "
 python3 -c '
 import json, subprocess
 res = subprocess.run(["'"$GUARD"'", "doctor", "--json"], capture_output=True, text=True, check=True)
@@ -1581,7 +1585,7 @@ hook = "'"$AGENT_HOOK"'"
 with tempfile.TemporaryDirectory() as td:
     ad = os.path.join(td, "audit")
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = ad
+    env["AI_GUARD_AUDIT_DIR"] = ad
 
     # 1. PreToolUse deny writes agent_hooks.jsonl & keeps Antigravity stdout pure JSON
     p_pre = json.dumps({
@@ -1646,7 +1650,7 @@ with tempfile.TemporaryDirectory() as ad:
 
     res = analyze_audit(audit_dir=ad)
     matrix = {m["rule_id"]: m for m in res["rule_matrix"]}
-    assert matrix["LEGACY-003-JUNIT5"]["pack"] == "common"
+    assert matrix["LEGACY-003-JUNIT5"]["pack"] == "java"
     assert matrix["LESSON-003-009-LOCK-BAN"]["status_code"] == "frozen_bypass"
     assert res["summary"]["bypasses_release_noise"] == 1
     assert res["summary"]["bypasses_dev"] == 1
@@ -1669,7 +1673,7 @@ import json, os, subprocess, sys, tempfile, threading, urllib.error, urllib.requ
 sys.path.insert(0, "'"$DIR"'/..")
 
 with tempfile.TemporaryDirectory() as ad:
-    os.environ["JAVA_GUARD_AUDIT_DIR"] = ad
+    os.environ["AI_GUARD_AUDIT_DIR"] = ad
     from guard_lib.ui_server.server import create_server
 
     srv, token, port = create_server(port=0, token="test-secret-token")
@@ -1727,7 +1731,7 @@ with tempfile.TemporaryDirectory() as ad:
 
         # 7. Static index served with CSP
         st, html = req("/")
-        assert st == 200 and "Java AI Guard" in html
+        assert st == 200 and "AI Guard" in html
     finally:
         srv.shutdown()
         srv.server_close()
@@ -1756,7 +1760,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-echo -n "测试 110 [以身作则自检: ui/ 通过 guard-hygiene styles 令牌巡检且 java-guard 零违规]: "
+echo -n "测试 110 [以身作则自检: ui/ 通过 guard-hygiene styles 令牌巡检且 ai-guard 零违规]: "
 python3 -c '
 import json, subprocess
 hygiene = "'"$HYGIENE_BIN"'"
@@ -2019,7 +2023,7 @@ with tempfile.TemporaryDirectory() as td:
     assert len(load_prompts(prompts_dir=prompts_dir)) == 2
 
     env = dict(os.environ)
-    env["JAVA_GUARD_PROMPTS_DIR"] = prompts_dir
+    env["AI_GUARD_PROMPTS_DIR"] = prompts_dir
     p_fail = subprocess.run(["'"$PROMPTS_BIN"'", "purge", "--all"], env=env, capture_output=True, text=True)
     assert p_fail.returncode != 0
 
@@ -2072,7 +2076,7 @@ with tempfile.TemporaryDirectory() as td:
     merge_and_prune_prompts(enriched, retention_days=90, prompts_dir=prompts_dir)
 
     env = dict(os.environ)
-    env["JAVA_GUARD_PROMPTS_DIR"] = prompts_dir
+    env["AI_GUARD_PROMPTS_DIR"] = prompts_dir
     r_stats = subprocess.run(["'"$PROMPTS_BIN"'", "stats", "--since", "all", "--json"], env=env, capture_output=True, text=True, check=True)
     st = json.loads(r_stats.stdout)
     assert st["summary"]["noise_prompts"] == 1
@@ -2227,9 +2231,9 @@ with tempfile.TemporaryDirectory() as td:
     repo = os.path.join(td, "repo")
     os.makedirs(repo, exist_ok=True)
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = ad
-    env.pop("JAVA_GUARD_PRECOMMIT_WARN_GATE", None)
-    env.pop("JAVA_GUARD_CONFIRM_WARN", None)
+    env["AI_GUARD_AUDIT_DIR"] = ad
+    env.pop("AI_GUARD_PRECOMMIT_WARN_GATE", None)
+    env.pop("AI_GUARD_CONFIRM_WARN", None)
 
     def git(args, extra_env=None, check=True):
         e = dict(env)
@@ -2275,15 +2279,15 @@ with tempfile.TemporaryDirectory() as td:
             b_pre = [json.loads(ln) for ln in fp if ln.strip()]
         assert not any(r.get("bypass_reason") == "GIT_NO_VERIFY" for r in b_pre)
 
-    # 3. Explicit strict mode (java-guard.preCommitWarnGate = error): blocks WARN unless JAVA_GUARD_CONFIRM_WARN=1
-    git(["config", "java-guard.preCommitWarnGate", "error"])
+    # 3. Explicit strict mode (ai-guard.preCommitWarnGate = error): blocks WARN unless AI_GUARD_CONFIRM_WARN=1
+    git(["config", "ai-guard.preCommitWarnGate", "error"])
     shutil.copy("'"$DIR"'/fixtures/BadSelectStar.xml", os.path.join(repo, "BadSelectStar2.xml"))
     git(["add", "BadSelectStar2.xml"])
     r_block = subprocess.run([hook], cwd=repo, env=env, capture_output=True, text=True)
-    assert r_block.returncode != 0 and "JAVA_GUARD_CONFIRM_WARN=1" in (r_block.stdout + r_block.stderr)
+    assert r_block.returncode != 0 and "AI_GUARD_CONFIRM_WARN=1" in (r_block.stdout + r_block.stderr)
 
     env_confirm = dict(env)
-    env_confirm["JAVA_GUARD_CONFIRM_WARN"] = "1"
+    env_confirm["AI_GUARD_CONFIRM_WARN"] = "1"
     r_ok = subprocess.run([hook], cwd=repo, env=env_confirm, capture_output=True, text=True)
     assert r_ok.returncode == 0, f"Expected confirm-warn to allow WARN-only pre-commit: {r_ok.stdout} {r_ok.stderr}"
     assert os.path.isfile(bypass_log)
@@ -2292,12 +2296,12 @@ with tempfile.TemporaryDirectory() as td:
     assert any(r.get("bypass_reason") == "HUMAN_CONFIRMED_WARN" for r in b_recs)
     git(["commit", "-m", "confirmed warn", "--no-verify"])
 
-    # 4. Back to default mode: ERROR file MUST STILL BE HARD-BLOCKED in pre-commit (even with JAVA_GUARD_CONFIRM_WARN=1)
-    git(["config", "--unset", "java-guard.preCommitWarnGate"])
+    # 4. Back to default mode: ERROR file MUST STILL BE HARD-BLOCKED in pre-commit (even with AI_GUARD_CONFIRM_WARN=1)
+    git(["config", "--unset", "ai-guard.preCommitWarnGate"])
     shutil.copy("'"$DIR"'/fixtures/BadForUpdate.java", os.path.join(repo, "BadForUpdate.java"))
     git(["add", "BadForUpdate.java"])
     r_err = subprocess.run([hook], cwd=repo, env=env_confirm, capture_output=True, text=True)
-    assert r_err.returncode != 0, "ERROR must never be bypassed by default warn gate or JAVA_GUARD_CONFIRM_WARN=1"
+    assert r_err.returncode != 0, "ERROR must never be bypassed by default warn gate or AI_GUARD_CONFIRM_WARN=1"
 
     # 5. ERROR commit bypassed with --no-verify MUST STILL BE HARD-BLOCKED by default pre-push
     git(["commit", "-m", "bad error", "--no-verify"])
@@ -2319,7 +2323,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-echo -n "测试 122 [PreToolUse 门禁: JAVA_GUARD_CONFIRM_WARN=1 触发 Antigravity force_ask 与 Claude/Codex deny]: "
+echo -n "测试 122 [PreToolUse 门禁: AI_GUARD_CONFIRM_WARN=1 触发 Antigravity force_ask 与 Claude/Codex deny]: "
 python3 -c '
 import json, subprocess
 hook = "'"$AGENT_HOOK"'"
@@ -2327,19 +2331,19 @@ hook = "'"$AGENT_HOOK"'"
 p_agy = json.dumps({
     "hookEventName": "PreToolUse",
     "cwd": "/tmp",
-    "toolCall": {"name": "run_command", "args": {"CommandLine": "JAVA_GUARD_CONFIRM_WARN=1 git commit -m ok"}},
+    "toolCall": {"name": "run_command", "args": {"CommandLine": "AI_GUARD_CONFIRM_WARN=1 git commit -m ok"}},
 })
 r_agy = subprocess.run([hook, "--client", "antigravity", "--event", "pre-tool-use"], input=p_agy, text=True, capture_output=True)
 assert r_agy.returncode == 0 and json.loads(r_agy.stdout)["decision"] == "force_ask"
 
-p_cc = json.dumps({"tool_name": "Bash", "tool_input": {"command": "JAVA_GUARD_CONFIRM_WARN=1 git commit -m ok"}})
+p_cc = json.dumps({"tool_name": "Bash", "tool_input": {"command": "AI_GUARD_CONFIRM_WARN=1 git commit -m ok"}})
 r_cc = subprocess.run([hook, "--client", "claude", "--event", "pre-tool-use"], input=p_cc, text=True, capture_output=True)
 assert r_cc.returncode == 2
 ' >/dev/null 2>&1
 if [ $? -eq 0 ]; then
-    echo "✅ PASS (JAVA_GUARD_CONFIRM_WARN=1 原生 force_ask 弹窗与拦截正常)"
+    echo "✅ PASS (AI_GUARD_CONFIRM_WARN=1 原生 force_ask 弹窗与拦截正常)"
 else
-    echo "❌ FAIL (JAVA_GUARD_CONFIRM_WARN=1 PreToolUse 测试异常)"
+    echo "❌ FAIL (AI_GUARD_CONFIRM_WARN=1 PreToolUse 测试异常)"
     FAILED=$((FAILED + 1))
 fi
 
@@ -2352,7 +2356,7 @@ with tempfile.TemporaryDirectory() as td:
     ad = os.path.join(td, "audit")
     os.makedirs(ad, exist_ok=True)
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = ad
+    env["AI_GUARD_AUDIT_DIR"] = ad
 
     # 1. Edit-time WARN on BadPojoGetterSetterTest.java
     conv1 = "test-conv-123-edit"
@@ -2445,7 +2449,7 @@ with tempfile.TemporaryDirectory() as td:
     wt_repo = os.path.join(td, "wt-xjp")
     audit_dir = os.path.join(td, "audit")
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = audit_dir
+    env["AI_GUARD_AUDIT_DIR"] = audit_dir
 
     run(["git", "init", "--bare", bare], td)
     run(["git", "init", main_repo], td)
@@ -2512,7 +2516,7 @@ with tempfile.TemporaryDirectory() as td:
 
     # Separate worktree checkout & fetch + merge FETCH_HEAD
     run(["git", "worktree", "add", wt_repo, "tencent-xjp"], main_repo)
-    run(["git", "config", "java-guard.verifyGate", "error"], wt_repo)
+    run(["git", "config", "ai-guard.verifyGate", "error"], wt_repo)
     run(["git", "fetch", "origin"], wt_repo)
     run(["git", "fetch", "origin", "incoming"], wt_repo)
     r_m = run(["git", "merge", "FETCH_HEAD"], wt_repo, check=False)
@@ -2580,7 +2584,7 @@ def run(args, cwd, env=None, input_data=None, check=True):
 with tempfile.TemporaryDirectory() as td:
     repo = os.path.join(td, "repo")
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = os.path.join(td, "audit")
+    env["AI_GUARD_AUDIT_DIR"] = os.path.join(td, "audit")
 
     run(["git", "init", repo], td)
     run(["git", "config", "user.name", "test"], repo)
@@ -2670,7 +2674,7 @@ with tempfile.TemporaryDirectory() as td:
     bare = os.path.join(td, "origin.git")
     repo = os.path.join(td, "repo")
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = os.path.join(td, "audit")
+    env["AI_GUARD_AUDIT_DIR"] = os.path.join(td, "audit")
 
     run(["git", "init", "--bare", bare], td)
     run(["git", "init", repo], td)
@@ -2823,7 +2827,7 @@ else
     FAILED=$((FAILED + 1))
 fi
 
-echo -n "测试 129 [架构与热路径设计信号: DESIGN-001~004 在 guard-review diff/packet 与 java-guard --staged 正反例验证]: "
+echo -n "测试 129 [架构与热路径设计信号: DESIGN-001~004 在 guard-review diff/packet 与 ai-guard --staged 正反例验证]: "
 python3 -c '
 import json, os, subprocess, tempfile
 
@@ -2921,7 +2925,7 @@ public class TextProcessor {
     r_pkt = run([review, "packet", "--dir", td, "--staged", "--mode", "code"], td)
     assert "DESIGN-002-LEGACY-BYPASS" in r_pkt.stdout and "历史主链路非侵入" in r_pkt.stdout, r_pkt.stdout
 
-    # 3. java-guard --staged surfaces design signals as advisory WARN (does not fail --strict)
+    # 3. ai-guard --staged surfaces design signals as advisory WARN (does not fail --strict)
     r_stg = run([guard, "--staged", "--no-audit", "--format", "json"], td)
     stg_ids = {v["rule_id"] for v in json.loads(r_stg.stdout)["violations"]}
     assert {"DESIGN-002-LEGACY-BYPASS", "DESIGN-003-HOTPATH-COST", "DESIGN-004-NULL-FAILOPEN"} <= stg_ids, stg_ids
@@ -2976,7 +2980,7 @@ with tempfile.TemporaryDirectory() as td:
     repo = os.path.join(td, "repo")
     os.makedirs(repo, exist_ok=True)
     env = dict(os.environ)
-    env["JAVA_GUARD_AUDIT_DIR"] = ad
+    env["AI_GUARD_AUDIT_DIR"] = ad
 
     run(["git", "init"], repo)
     run(["git", "config", "user.name", "test"], repo)
@@ -3112,9 +3116,90 @@ else
     FAILED=$((FAILED + 1))
 fi
 
+echo -n "测试 133 [端到端新治具: 占位桩/防删测/冻结路径/熔断器/分支与进程台账/工作区卫生/踩坑检索]: "
+python3 - "$DIR/.." "$HOOK_DIR" <<'PY' >/dev/null 2>&1
+import json, os, subprocess, sys, tempfile
+
+root, hook_dir = sys.argv[1], sys.argv[2]
+bin_dir = os.path.join(root, "bin")
+
+def run(cmd, cwd, env=None, expect=0):
+    r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
+    if expect is not None and r.returncode != expect:
+        raise AssertionError(f"cmd={cmd} rc={r.returncode} stdout={r.stdout} stderr={r.stderr}")
+    return r
+
+with tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as audit_dir:
+    env = dict(os.environ, AI_GUARD_AUDIT_DIR=audit_dir)
+    run(["git", "init", "-q", "-b", "main"], td, env)
+    run(["git", "config", "user.name", "Tester"], td, env)
+    run(["git", "config", "user.email", "t@e.com"], td, env)
+    run(["git", "config", "core.hooksPath", hook_dir], td, env)
+
+    os.makedirs(os.path.join(td, "src/main/java"), exist_ok=True)
+    os.makedirs(os.path.join(td, "src/test/java"), exist_ok=True)
+    with open(os.path.join(td, "src/main/java/Demo.java"), "w") as fp:
+        fp.write("public class Demo { public int f() { return 1; } }\n")
+    with open(os.path.join(td, "src/test/java/DemoTest.java"), "w") as fp:
+        fp.write("public class DemoTest { @Test public void t1() { assertEquals(1, new Demo().f()); } }\n")
+    run(["git", "add", "-A"], td, env)
+    run(["git", "commit", "-qm", "init"], td, env)
+
+    # 1. post-checkout hook auto-registers branch, post-merge auto-closes it
+    run(["git", "checkout", "-qb", "feature/ledger-e2e"], td, env)
+    bl = json.loads(run([os.path.join(bin_dir, "guard-ledger"), "branch", "list", "--dir", td, "--json"], td, env).stdout)
+    assert any(e["branch"] == "feature/ledger-e2e" and e["parent"] == "main" for e in bl["entries"]), bl
+    run([os.path.join(bin_dir, "guard-ledger"), "branch", "check", "--dir", td], td, env)
+
+    # 2. AI-HYGIENE-008 stub placeholder warning
+    stub_file = os.path.join(td, "src/main/java/Stub.java")
+    with open(stub_file, "w") as fp:
+        fp.write('public class Stub { public void x() { throw new UnsupportedOperationException("not implemented"); } }\n')
+    scan_out = json.loads(run([os.path.join(bin_dir, "ai-guard"), "--file", stub_file, "--skip-env-check", "--no-audit", "--format", "json"], td, env).stdout)
+    assert any(v["rule_id"] == "AI-HYGIENE-008-STUB-PLACEHOLDER" for v in scan_out["violations"]), scan_out
+    os.remove(stub_file)
+
+    # 3. guard-review tests catches removed @Test & --profile auto returns light
+    with open(os.path.join(td, "src/test/java/DemoTest.java"), "w") as fp:
+        fp.write("public class DemoTest {}\n")
+    run([os.path.join(bin_dir, "guard-review"), "tests", "--dir", td], td, env, expect=1)
+    diff_out = json.loads(run([os.path.join(bin_dir, "guard-review"), "diff", "--dir", td, "--profile", "auto", "--json"], td, env).stdout)
+    assert diff_out["profile"] == "light" and len(diff_out["test_regressions"]) == 1, diff_out
+    run(["git", "checkout", "--", "src/test/java/DemoTest.java"], td, env)
+
+    # 4. guard-ledger freeze + proc + guard-hygiene workspace
+    run([os.path.join(bin_dir, "guard-ledger"), "freeze", "add", "demo-tests", "src/test/java/*Test.java", "--reason", "locked", "--dir", td], td, env)
+    run([os.path.join(bin_dir, "guard-ledger"), "proc", "register", "dead-app", "--pid", "999999", "--dir", td], td, env)
+    ws = json.loads(run([os.path.join(bin_dir, "guard-hygiene"), "workspace", "--dir", td, "--json"], td, env).stdout)["results"]["workspace"]
+    assert ws["processes"]["dead_count"] == 1, ws
+    run([os.path.join(bin_dir, "guard-ledger"), "proc", "clean", "--dir", td], td, env)
+
+    # 5. Merge branch into main -> post-merge hook auto-closes feature/ledger-e2e
+    with open(os.path.join(td, "src/main/java/Demo.java"), "w") as fp:
+        fp.write("public class Demo { public int f() { return 2; } }\n")
+    run(["git", "add", "src/main/java/Demo.java"], td, env)
+    run(["git", "commit", "-qm", "feat change"], td, env)
+    run(["git", "checkout", "-q", "main"], td, env)
+    run(["git", "merge", "-q", "--no-ff", "feature/ledger-e2e", "-m", "merge"], td, env)
+    bl2 = json.loads(run([os.path.join(bin_dir, "guard-ledger"), "branch", "list", "--dir", td, "--json"], td, env).stdout)
+    assert not any(e["branch"] == "feature/ledger-e2e" for e in bl2["entries"]), bl2
+
+    # 6. guard-audit lesson lifecycle (--applies-to / --supersede / --search / --check-stale)
+    run([os.path.join(bin_dir, "guard-audit"), "--record-lesson", "DEMO-V1", "旧结论", "--applies-to", "src/main/java/Demo.java", "--repo", td], td, env)
+    run([os.path.join(bin_dir, "guard-audit"), "--record-lesson", "DEMO-V2", "新结论", "--supersede", "DEMO-V1", "--applies-to", "src/main/java/Demo.java", "--repo", td], td, env)
+    srch = json.loads(run([os.path.join(bin_dir, "guard-audit"), "--search", "结论", "--repo", td, "--json"], td, env).stdout)
+    assert [x["tag"] for x in srch] == ["DEMO-V2"], srch
+PY
+if [ $? -eq 0 ]; then
+    echo "✅ PASS (占位桩、防删测、轻重轨、冻结路径、分支/进程台账、工作区卫生与踩坑检索全链路通过)"
+else
+    echo "❌ FAIL (新治具端到端集成测试失败)"
+    FAILED=$((FAILED + 1))
+fi
+
 echo "=================================================="
 if [ $FAILED -eq 0 ]; then
-    echo "🎉 全部 132 项测试通过！java-guard v3.1 规则与治具引擎工作完全正常。"
+    echo "🎉 全部 133 项测试通过！ai-guard v3.1 规则与治具引擎工作完全正常。"
     exit 0
 else
     echo "⚠️ 共有 $FAILED 项测试失败！"

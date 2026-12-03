@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/joshchen/Desktop/java-ai-guard/bin/guard-agent-hook --client claude --event pre-tool-use"
+            "command": "/Users/joshchen/Desktop/ai-guard/bin/guard-agent-hook --client claude --event pre-tool-use"
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/Users/joshchen/Desktop/java-ai-guard/bin/guard-agent-hook --client claude --event post-tool-use"
+            "command": "/Users/joshchen/Desktop/ai-guard/bin/guard-agent-hook --client claude --event post-tool-use"
           }
         ]
       }

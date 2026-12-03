@@ -1,2 +1,2 @@
 # -*- coding: utf-8 -*-
-"""Core scanning, tokenization, git, and audit primitives for java-ai-guard."""
+"""Core scanning, multi-language stack detection, tokenization, git adaptation, audit, and doctor modules for ai-guard."""

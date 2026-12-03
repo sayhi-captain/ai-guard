@@ -89,8 +89,8 @@ def handle_get(
         include_test = _parse_bool(_first_param(query, "include_test"), default=False)
         if pack == "all":
             pack = None
-        if pack and pack not in ("common", "team"):
-            return 400, {"error": f"Invalid pack '{pack}'. Expected common, team, or all."}
+        if pack and pack not in ("core", "java", "team", "common"):
+            return 400, {"error": f"Invalid pack '{pack}'. Expected core, java, team, common, or all."}
         try:
             payload = analyze_audit(
                 since_str=since,
@@ -114,7 +114,7 @@ def handle_get(
         limit_raw = _first_param(query, "limit", "100")
         if pack == "all":
             pack = None
-        if pack and pack not in ("common", "team"):
+        if pack and pack not in ("core", "java", "team", "common"):
             return 400, {"error": f"Invalid pack '{pack}'."}
         try:
             limit_val = int(limit_raw)
@@ -145,7 +145,7 @@ def handle_get(
         pack = _first_param(query, "pack") or None
         if pack == "all":
             pack = None
-        if pack and pack not in ("common", "team"):
+        if pack and pack not in ("core", "java", "team", "common"):
             return 400, {"error": f"Invalid pack '{pack}'."}
         try:
             audit_data = analyze_audit(
@@ -161,8 +161,12 @@ def handle_get(
         catalog = get_rule_catalog()
         enriched: List[Dict[str, Any]] = []
         for rule in catalog:
-            if pack and rule["pack"] != pack:
-                continue
+            if pack:
+                if pack == "common":
+                    if rule["pack"] not in ("core", "java"):
+                        continue
+                elif rule["pack"] != pack:
+                    continue
             m = matrix_by_id.get(rule["id"])
             item = dict(rule)
             if m:
@@ -230,8 +234,8 @@ def handle_post(path: str, body: Dict[str, Any]) -> Tuple[int, Dict[str, Any]]:
             return 400, {"error": "tag must be 1..64 characters."}
         if not summary or len(summary) > 500:
             return 400, {"error": "summary must be 1..500 characters."}
-        if scope not in ("common", "team"):
-            return 400, {"error": "scope must be 'common' or 'team'."}
+        if scope not in ("core", "java", "team", "common"):
+            return 400, {"error": "scope must be 'core', 'java', 'team', or 'common'."}
 
         rec = record_manual_lesson(tag, summary, scope=scope, repo_path=repo_path)
         lesson_log = os.path.join(get_audit_dir(), "lessons.jsonl")

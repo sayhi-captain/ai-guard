@@ -2,7 +2,7 @@
 """Core data models and ANSI constants."""
 
 import re
-from typing import Any, Dict, List, Pattern
+from typing import Any, Callable, Dict, List, Optional, Pattern
 
 COLOR_RED = "\033[31m"
 COLOR_GREEN = "\033[32m"
@@ -14,11 +14,17 @@ COLOR_RESET = "\033[0m"
 
 
 class CompiledPattern:
-    """Pre-compiled regex pattern with multiline detection."""
+    """Pre-compiled regex pattern with multiline detection and optional stack predicate."""
 
-    def __init__(self, raw_pattern: str, message: str):
+    def __init__(
+        self,
+        raw_pattern: str,
+        message: str,
+        applies_when: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    ):
         self.raw_pattern = raw_pattern
         self.message = message
+        self.applies_when = applies_when
         self.is_multiline = any(
             marker in raw_pattern for marker in [r"[\s\S]", r"\n", "\n", "(?s)"]
         )
@@ -38,7 +44,7 @@ class Violation:
         message: str,
         fix_suggestion: str,
         severity: str = "ERROR",
-        pack: str = "common",
+        pack: str = "core",
         strict_upgrade: bool = True,
     ):
         self.rule_id = rule_id
@@ -85,7 +91,8 @@ def compile_rules(rules: List[Dict[str, Any]], pack_name: str) -> List[Dict[str,
         rule["pack"] = pack_name
         rule.setdefault("strict_upgrade", True)
         rule["compiled_patterns"] = [
-            CompiledPattern(p[0], p[1]) for p in rule.get("patterns", [])
+            CompiledPattern(p[0], p[1], p[2] if len(p) > 2 else None)
+            for p in rule.get("patterns", [])
         ]
         compiled.append(rule)
     return compiled

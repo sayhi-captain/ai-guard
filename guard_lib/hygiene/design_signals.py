@@ -5,7 +5,7 @@ Architecture & Hotpath Design Signals (v3.1)
 Pure-static, diff-aware advisory review signals shared by:
 - Edit-time hook (`guard-agent-hook PostToolUse`)
 - Diff review CLI (`guard-review diff` / `guard-review packet`)
-- Staged commit scan (`java-guard --staged`)
+- Staged commit scan (`ai-guard --staged`)
 
 Signals:
 - DESIGN-001-LAYER-LEAK     : Logic layer hardcoding locale branches / multi-lang wordlists
@@ -29,7 +29,7 @@ from guard_lib.core.models import Violation
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.scanner import extract_line_suppressions
 from guard_lib.core.tokenizer import is_logger_or_exception_context, mask_comments
-from guard_lib.packs.common.ai_hygiene_rules import is_java_test_file as _is_java_test_path
+from guard_lib.packs.core.ai_hygiene_rules import is_java_test_file as _is_java_test_path
 
 _DATA_OR_TEST_FILE_RE = re.compile(
     r"(?:Registry|Config|Properties|Spec|Lexicon|Normalizer|Helper|Util|Utils|"
@@ -414,7 +414,7 @@ def signals_to_violations(
                 message=sig.get("message", ""),
                 fix_suggestion=sig.get("fix_suggestion", ""),
                 severity="WARN",
-                pack="common",
+                pack="core",
                 strict_upgrade=False,
             )
         )

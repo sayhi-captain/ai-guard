@@ -20,17 +20,38 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from guard_lib import VERSION
-from guard_lib.core.audit import get_audit_dir, record_manual_lesson
+from guard_lib.core.audit import (
+    VALID_FEEDBACK_DISPOSITIONS,
+    get_audit_dir,
+    record_manual_lesson,
+    record_review_feedback,
+    supersede_lesson,
+)
 from guard_lib.core.audit_analytics import (
     archive_audit_logs,
     build_promote_lesson,
+    compute_feedback_noise_stats,
     compute_repeated_clusters,
+    compute_review_convergence_stats,
+    evaluate_lesson_staleness,
     generate_markdown_report,
     load_jsonl,
     parse_since,
+    search_lessons,
 )
+from guard_lib.core.eval_runner import format_eval_markdown, run_eval_suite
 from guard_lib.core.models import COLOR_GREEN, COLOR_RESET
-from guard_lib.packs import get_rule_pack_map
+from guard_lib.packs import get_rule_pack_map, parse_pack_selection
+
+
+def _parse_applies_to(values):
+    out = []
+    for item in values or []:
+        for part in str(item).split(","):
+            p = part.strip()
+            if p:
+                out.append(p)
+    return out
 
 
 def main() -> None:
@@ -39,9 +60,32 @@ def main() -> None:
     parser.add_argument("--clear-logs", action="store_true", help="归档/清空当前审计日志")
     parser.add_argument("--since", type=str, help="按时间窗口过滤审计日志 (如 30m, 24h, 7d, 2w, YYYY-MM-DD)")
     parser.add_argument("--record-lesson", nargs=2, metavar=("TAG", "SUMMARY"), help="记录一次人工/Review 踩坑 (累计 >=2 次将触发自动沉淀建议)")
+    parser.add_argument("--applies-to", action="append", default=[], help="绑定踩坑关联源码路径/Glob (可逗号分隔或重复传入，配合 --record-lesson)")
+    parser.add_argument("--supersede", type=str, metavar="ID_OR_TAG", help="废弃旧踩坑记录 (可单独执行或配合 --record-lesson 自动替换)")
+    parser.add_argument("--search", type=str, metavar="QUERY", help="按关键词/文件按需检索踩坑记忆 (活跃结论优先、废弃降权)")
+    parser.add_argument("--file", type=str, default="", help="按目标源码路径匹配 applies_to 踩坑记忆 (可配合 --search)")
+    parser.add_argument("--include-superseded", action="store_true", help="检索时包含已废弃 (superseded) 踩坑记录")
+    parser.add_argument("--check-stale", action="store_true", help="检查所有绑定 applies_to 的活跃踩坑是否因源码变更需复核")
     parser.add_argument("--promote-lesson", type=str, metavar="TAG", help="基于已记录的踩坑标签生成 AGENTS.md 规则条目与静态规则骨架")
-    parser.add_argument("--scope", choices=["common", "team"], default="team", help="踩坑归属包 (common 公共 / team 团队，配合 --record-lesson 使用)")
-    parser.add_argument("--repo", type=str, help="指定目标仓库路径 (配合 --record-lesson 使用)")
+    parser.add_argument(
+        "--eval",
+        nargs="?",
+        const="__DEFAULT__",
+        default=None,
+        metavar="EVAL_JSON",
+        help="运行历史事故召回率与干净基线误报率评测集 (默认 tests/evals/incidents.json)",
+    )
+    parser.add_argument("--packs", type=str, default=None, help="配合 --eval 使用: 指定启用的规则包 (core,java,team 或 common)")
+    parser.add_argument("--strict", action="store_true", help="配合 --eval 使用: 存在漏报或干净样本误报时返回非 0")
+    parser.add_argument(
+        "--record-feedback",
+        nargs=2,
+        metavar=("RULE_ID", "DISPOSITION"),
+        help=f"记录对规则/Review 意见的真实处置结果 ({'/'.join(VALID_FEEDBACK_DISPOSITIONS)})",
+    )
+    parser.add_argument("--note", type=str, default="", help="配合 --record-feedback 使用: 补充处置原因说明")
+    parser.add_argument("--scope", choices=["core", "java", "team", "common"], default="team", help="踩坑归属包 (core 核心 / java 语言 / team 团队，配合 --record-lesson 使用)")
+    parser.add_argument("--repo", type=str, help="指定目标仓库路径 (配合 --record-lesson / --search / --check-stale 使用)")
     parser.add_argument("--include-test", action="store_true", help="统计时包含 source=test 的临时/测试仓库记录 (默认仅统计真实仓库)")
     args = parser.parse_args()
 
@@ -49,6 +93,45 @@ def main() -> None:
     intercept_log = os.path.join(audit_dir, "interceptions.jsonl")
     bypass_log = os.path.join(audit_dir, "bypasses.jsonl")
     lesson_log = os.path.join(audit_dir, "lessons.jsonl")
+
+    if args.eval is not None:
+        try:
+            enabled_packs = parse_pack_selection(args.packs)
+            eval_path = None if args.eval == "__DEFAULT__" else args.eval
+            result = run_eval_suite(eval_path=eval_path, enabled_packs=enabled_packs)
+        except (OSError, ValueError) as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(2)
+        if args.json:
+            print(json.dumps(result, indent=2, ensure_ascii=False))
+        else:
+            print(format_eval_markdown(result))
+        if args.strict and not result.get("passed"):
+            sys.exit(1)
+        sys.exit(0)
+
+    if args.record_feedback:
+        rule_id, disp = args.record_feedback
+        try:
+            rec = record_review_feedback(
+                rule_id=rule_id,
+                disposition=disp,
+                note=args.note,
+                file_path=args.file,
+                repo_path=args.repo,
+            )
+        except ValueError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(2)
+        if args.json:
+            print(json.dumps(rec, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"{COLOR_GREEN}✅ 已记录规则反馈 `{rec['rule_id']}` -> `{rec['disposition']}`"
+                + (f" ({rec['note']})" if rec.get("note") else "")
+                + f"{COLOR_RESET}"
+            )
+        sys.exit(0)
 
     if args.promote_lesson:
         promo = build_promote_lesson(args.promote_lesson, audit_dir=audit_dir)
@@ -60,14 +143,77 @@ def main() -> None:
 
     if args.record_lesson:
         tag, summary = args.record_lesson
-        rec = record_manual_lesson(tag, summary, scope=args.scope, repo_path=args.repo)
-        print(f"{COLOR_GREEN}✅ 已记录踩坑事件 [{rec['scope']}] {rec['tag']}: {rec['summary']}{COLOR_RESET}")
+        rec = record_manual_lesson(
+            tag,
+            summary,
+            scope=args.scope,
+            repo_path=args.repo,
+            applies_to=_parse_applies_to(args.applies_to),
+            supersedes=args.supersede or "",
+        )
+        commit_hint = f" @{(rec.get('commit') or '')[:8]}" if rec.get("commit") else ""
+        print(
+            f"{COLOR_GREEN}✅ 已记录踩坑事件 [{rec['scope']}] {rec['id']} {rec['tag']}{commit_hint}: {rec['summary']}{COLOR_RESET}"
+        )
+        if rec.get("superseded_count"):
+            print(f"   ♻️  已自动将 {rec['superseded_count']} 条旧结论 (`{args.supersede}`) 标记为 superseded 降权。")
         all_lessons = load_jsonl(lesson_log)
-        same_tag = [ls for ls in all_lessons if ls.get("tag") == rec["tag"]]
+        same_tag = [
+            ls
+            for ls in all_lessons
+            if ls.get("tag") == rec["tag"] and ls.get("status", "active") != "superseded"
+        ]
         if len(same_tag) >= 2:
             print(
                 f"⚠️  [沉淀触发] 标签 '{rec['tag']}' 已累计出现 {len(same_tag)} 次！请立即将其固化为 rules/{rec['scope']}/ 规范或静态规则。"
             )
+        sys.exit(0)
+
+    if args.supersede:
+        cnt = supersede_lesson(args.supersede, audit_dir=audit_dir)
+        if cnt:
+            print(f"{COLOR_GREEN}✅ 已将 {cnt} 条匹配 `{args.supersede}` 的活跃踩坑记录标记为 superseded。{COLOR_RESET}")
+            sys.exit(0)
+        print(f"⚠️ 未找到匹配的活跃踩坑记录: `{args.supersede}`", file=sys.stderr)
+        sys.exit(1)
+
+    if args.check_stale:
+        raw_lessons = load_jsonl(lesson_log)
+        evaluated = evaluate_lesson_staleness(raw_lessons, repo_path=args.repo)
+        stale = [ls for ls in evaluated if ls.get("effective_status") == "needs_review"]
+        if args.json:
+            print(json.dumps({"total": len(evaluated), "needs_review": stale}, indent=2, ensure_ascii=False))
+        elif stale:
+            print(f"⚠️ 检测到 {len(stale)} 条踩坑记忆因关联源码变更需复核:")
+            for ls in stale:
+                print(
+                    f"- [{ls.get('id', '-')}] `{ls.get('tag')}`: {ls.get('summary')} — {ls.get('stale_reason', '')}"
+                )
+        else:
+            print("✅ 所有绑定源码的活跃踩坑记忆均为最新状态。")
+        sys.exit(0)
+
+    if args.search is not None or args.file:
+        hits = search_lessons(
+            query=args.search or "",
+            file_path=args.file or "",
+            include_superseded=args.include_superseded,
+            audit_dir=audit_dir,
+            repo_path=args.repo,
+        )
+        if args.json:
+            print(json.dumps(hits, indent=2, ensure_ascii=False))
+        elif not hits:
+            print("ℹ️ 未检索到匹配的踩坑记忆。")
+        else:
+            print(f"🔎 检索到 {len(hits)} 条相关踩坑记忆:")
+            for ls in hits:
+                eff = ls.get("effective_status", "active")
+                badge = {"active": "🟢", "needs_review": "🟡 待复核", "superseded": "⚪ 已废弃"}.get(eff, "🟢")
+                extra = f" | {ls['stale_reason']}" if ls.get("stale_reason") else ""
+                print(
+                    f"- {badge} `{ls.get('tag')}` ({ls.get('id', '-')}, {ls.get('scope', 'team')}): {ls.get('summary')}{extra}"
+                )
         sys.exit(0)
 
     if args.clear_logs:
@@ -92,10 +238,14 @@ def main() -> None:
         interceptions = load_jsonl(intercept_log, since_cutoff=since_cutoff)
         bypasses = load_jsonl(bypass_log, since_cutoff=since_cutoff)
         lessons = load_jsonl(lesson_log, since_cutoff=since_cutoff)
+        review_runs = load_jsonl(os.path.join(audit_dir, "review_runs.jsonl"), since_cutoff=since_cutoff)
+        feedbacks = load_jsonl(os.path.join(audit_dir, "review_feedback.jsonl"), since_cutoff=since_cutoff)
         if not args.include_test:
             interceptions = [r for r in interceptions if resolve_record_source(r) != "test"]
             bypasses = [r for r in bypasses if resolve_record_source(r) != "test"]
             lessons = [r for r in lessons if resolve_record_source(r) != "test"]
+            review_runs = [r for r in review_runs if resolve_record_source(r) != "test"]
+            feedbacks = [r for r in feedbacks if resolve_record_source(r) != "test"]
         clusters = compute_repeated_clusters(interceptions, bypasses, lessons, get_rule_pack_map())
         print(
             json.dumps(
@@ -107,6 +257,8 @@ def main() -> None:
                     "bypasses": bypasses,
                     "lessons": lessons,
                     "repeated_clusters": clusters,
+                    "review_convergence": compute_review_convergence_stats(review_runs),
+                    "review_feedback": compute_feedback_noise_stats(feedbacks),
                 },
                 indent=2,
                 ensure_ascii=False,

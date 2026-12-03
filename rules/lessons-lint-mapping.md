@@ -1,6 +1,6 @@
 # 线上事故教训与 Lint 自动化规则映射对照表 (v3.1 分包版)
 
-> 本表按规则包严格区分 **团队独有 (`team`)** 与 **公共通用 (`common`)**，覆盖静态阻断 (`ERROR`)、规范告警 (`WARN`) 与仓库体检巡检。
+> 本表按规则包严格区分 **团队独有 (`team`)**、**Java 语言专项 (`java`)** 与 **全语言核心 (`core`)**，覆盖静态阻断 (`ERROR`)、规范告警 (`WARN`) 与仓库体检巡检。
 
 ---
 
@@ -25,7 +25,7 @@
 
 ---
 
-### 二、 公共通用技术栈规则 (`common` 包: `guard_lib/packs/common/java_legacy_rules.py`)
+### 二、 Java 语言专项规则 (`java` 包: `guard_lib/packs/languages/java/legacy_rules.py`)
 
 | 规则编码 | 级别 | 生命周期 | 拦截对象 | 修复建议 |
 | :--- | :---: | :---: | :--- | :--- |
@@ -51,7 +51,7 @@
 
 ---
 
-### 三、 公共 AI 代码腐化与质量治具规则 (`common` 包: `guard_lib/packs/common/ai_hygiene_rules.py`)
+### 三、 全语言 AI 代码腐化与质量治具规则 (`core` 包: `guard_lib/packs/core/ai_hygiene_rules.py`)
 
 | 规则编码 | 级别 | 生命周期 | 拦截对象 | 修复建议 |
 | :--- | :---: | :---: | :--- | :--- |
@@ -63,12 +63,23 @@
 | `AI-HYGIENE-005-PROTECT-TESTS` | **WARN** | `warn` | 裸 `@Ignore`/`@Disabled`、`Assume.assumeTrue(false)`、`return;`、注释 `// @Test` | 修复测试本体，严禁制造“假绿” |
 | `AI-HYGIENE-006-COMMENTED-CODE` | **WARN** | `experimental` | 连续 ≥3 行疑似被注释掉的代码块（含分号/花括号/控制流语句） | 删除废弃注释代码块（依赖 Git 历史回溯而非保留大段注释代码） |
 | `AI-HYGIENE-007-DUPLICATE-VARIANT` | **WARN** | `experimental` | 新增 `*V2`/`*New`/`*Copy`/`*Old`/`*Bak` 副本类或方法且原版仍存在 | 直接在原类/原方法演进或重构替换，禁止平行保留多套副本实现 |
+| `AI-HYGIENE-008-STUB-PLACEHOLDER` | **WARN** | `experimental` | 非测试代码中的 `not implemented` 异常空壳或 `TODO implement` / `placeholder` 占位注释 | 补齐真实实现，分期交付范围在方案中显式列出并移除占位代码 |
 
 ---
 
-### 四、 编辑期 & 提交前架构与热路径设计信号 (`guard_lib/hygiene/design_signals.py`)
+### 四、 高置信度静态安全审查规则 (`core` + `java` 包: `security_rules.py`)
 
-> 仅针对 Diff 新增/修改行生效（`severity=WARN`，`strict_upgrade=False`，支持 `// guard:ignore <SIGNAL_ID> <原因>`），自动接入 `guard-agent-hook PostToolUse`、`java-guard --staged` 与 `guard-review diff/packet`。
+| 规则编码 | 归属包 | 级别 | 生命周期 | 拦截对象 | 修复建议 |
+| :--- | :---: | :---: | :---: | :--- | :--- |
+| `SECURITY-001-HARDCODED-SECRET` | `core` | **ERROR** | `error` | 业务代码/配置中硬编码云 AK/SK、API Token、私钥内容或明文密钥字面量 | 移除明文凭据并轮换，统一通过 Apollo 加密配置 / KMS / 环境变量注入 |
+| `SECURITY-002-UNSAFE-DESERIALIZATION` | `java` | **WARN** | `warn` | 非测试 Java 代码使用 `ObjectInputStream` / `XMLDecoder` 或开启 Fastjson 全局 `setAutoTypeSupport(true)` | 改用显式类型 JSON 反序列化，禁止开启全局 autoType |
+| `SECURITY-003-SPEL-INJECTION` | `java` | **WARN** | `warn` | `SpelExpressionParser` / `parseExpression` 搭配 `StandardEvaluationContext` 存在表达式注入风险 | 替换为 `SimpleEvaluationContext.forReadOnlyDataBinding()` 并禁止拼接不可信输入 |
+
+---
+
+### 五、 编辑期 & 提交前架构与热路径设计信号 (`guard_lib/hygiene/design_signals.py`)
+
+> 仅针对 Diff 新增/修改行生效（`severity=WARN`，`strict_upgrade=False`，支持 `// guard:ignore <SIGNAL_ID> <原因>`），自动接入 `guard-agent-hook PostToolUse`、`ai-guard --staged` 与 `guard-review diff/packet`。
 
 | 信号编码 | 级别 | 检测对象 | 修复建议 |
 | :--- | :---: | :--- | :--- |

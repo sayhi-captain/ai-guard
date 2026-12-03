@@ -12,15 +12,16 @@ from guard_lib import BASE_DIR, VERSION
 from guard_lib.core.audit import get_audit_dir
 from guard_lib.core.audit_analytics import compute_hook_latency_stats, load_jsonl
 from guard_lib.core.config import load_repo_config
-from guard_lib.core.git_utils import detect_repo_java_stack, is_git_repo, run_git
+from guard_lib.core.git_utils import detect_repo_stack, is_git_repo, run_git
 from guard_lib.core.safe_mode import fail_open
+from guard_lib.core.stack_detector import parse_java_major
 from guard_lib.packs import list_packs
 from guard_lib.prompts.store import get_prompt_store_stats
 
 _TEMP_BRANCH_RE = re.compile(r"^(temp|tmp|test)[-_/]|.*-(temp|tmp)$", re.IGNORECASE)
 
 _CLI_TOOLS = [
-    "java-guard",
+    "ai-guard",
     "guard-audit",
     "guard-prompts",
     "agent-verify",
@@ -28,12 +29,13 @@ _CLI_TOOLS = [
     "guard-hygiene",
     "guard-review",
     "guard-release",
+    "guard-ledger",
     "guard-ui",
 ]
 
 
 def _check_agent_file(label: str, cfg_path: str, marker: str) -> Dict[str, Any]:
-    """Check whether an AI agent config file exists and contains java-ai-guard integration."""
+    """Check whether an AI agent config file exists and contains ai-guard integration."""
     exists = os.path.isfile(cfg_path)
     active = False
     status = "INFO"
@@ -48,7 +50,7 @@ def _check_agent_file(label: str, cfg_path: str, marker: str) -> Dict[str, Any]:
                     detail = cfg_path
                 else:
                     status = "INFO"
-                    detail = f"存在但未接入 java-ai-guard: {cfg_path} (可运行 ./install.sh --setup-agents)"
+                    detail = f"存在但未接入 ai-guard: {cfg_path} (可运行 ./install.sh --setup-agents)"
         except Exception:
             status = "WARN"
             detail = f"读取失败: {cfg_path}"
@@ -220,19 +222,19 @@ def collect_doctor_status() -> Dict[str, Any]:
             "antigravity",
             "Antigravity",
             ("Antigravity Hooks", os.path.join(home, ".gemini", "config", "hooks.json"), "guard-agent-hook"),
-            ("Antigravity Rules", os.path.join(home, ".gemini", "config", "AGENTS.md"), "java-ai-guard"),
+            ("Antigravity Rules", os.path.join(home, ".gemini", "config", "AGENTS.md"), "AGENTS-SYSTEM-PROMPT.md"),
         ),
         (
             "claude",
             "Claude Code",
             ("Claude Code Hooks", os.path.join(home, ".claude", "settings.json"), "guard-agent-hook"),
-            ("Claude Code Rules", os.path.join(home, ".claude", "CLAUDE.md"), "java-ai-guard"),
+            ("Claude Code Rules", os.path.join(home, ".claude", "CLAUDE.md"), "AGENTS-SYSTEM-PROMPT.md"),
         ),
         (
             "codex",
             "Codex",
             ("Codex Hooks", os.path.join(home, ".codex", "hooks.json"), "guard-agent-hook"),
-            ("Codex Rules", os.path.join(home, ".codex", "AGENTS.md"), "java-ai-guard"),
+            ("Codex Rules", os.path.join(home, ".codex", "AGENTS.md"), "AGENTS-SYSTEM-PROMPT.md"),
         ),
     ]
     agents: List[Dict[str, Any]] = []
@@ -255,13 +257,13 @@ def collect_doctor_status() -> Dict[str, Any]:
         add_check(f"agent_{agent_id}_rules", "agents", rule_info["status"], rule_info["label"], rule_info["detail"])
 
     # 8. pre-push verifyGate policy
-    gate_mode = os.environ.get("JAVA_GUARD_VERIFY_GATE", "").strip() or "warn"
+    gate_mode = os.environ.get("AI_GUARD_VERIFY_GATE", "").strip() or "warn"
     gate_source = "default"
-    if os.environ.get("JAVA_GUARD_VERIFY_GATE", "").strip():
+    if os.environ.get("AI_GUARD_VERIFY_GATE", "").strip():
         gate_source = "env"
     try:
         vg = subprocess.run(
-            ["git", "config", "--get", "java-guard.verifyGate"],
+            ["git", "config", "--get", "ai-guard.verifyGate"],
             capture_output=True,
             text=True,
         )
@@ -280,11 +282,11 @@ def collect_doctor_status() -> Dict[str, Any]:
     )
 
     # 8b. pre-commit WARN gate policy
-    pc_warn_mode = os.environ.get("JAVA_GUARD_PRECOMMIT_WARN_GATE", "").strip() or "warn"
-    pc_warn_source = "env" if os.environ.get("JAVA_GUARD_PRECOMMIT_WARN_GATE", "").strip() else "default"
+    pc_warn_mode = os.environ.get("AI_GUARD_PRECOMMIT_WARN_GATE", "").strip() or "warn"
+    pc_warn_source = "env" if os.environ.get("AI_GUARD_PRECOMMIT_WARN_GATE", "").strip() else "default"
     try:
         pwg = subprocess.run(
-            ["git", "config", "--get", "java-guard.preCommitWarnGate"],
+            ["git", "config", "--get", "ai-guard.preCommitWarnGate"],
             capture_output=True,
             text=True,
         )
@@ -346,19 +348,32 @@ def collect_doctor_status() -> Dict[str, Any]:
 
     # 9c. Effective repo config (E3)
     cfg_sources = repo_cfg.get("sources") or ["defaults"]
+    verify_modes = sorted(k for k, v in (repo_cfg.get("verify") or {}).items() if isinstance(v, str) and v.strip())
+    toolchain_cfg = repo_cfg.get("toolchain") or {}
     effective_config = {
         "repo_path": repo_cfg["repo_path"],
         "packs": repo_cfg["packs"],
+        "toolchain": toolchain_cfg,
+        "verify_modes": verify_modes,
         "critical_paths_count": len(repo_cfg.get("critical_paths", [])),
         "thresholds": repo_cfg.get("thresholds", {}),
         "sources": cfg_sources,
     }
+    cfg_parts = [
+        f"packs={','.join(repo_cfg['packs'])}",
+        f"critical_paths={len(repo_cfg.get('critical_paths', []))}",
+    ]
+    if verify_modes:
+        cfg_parts.append(f"verify={','.join(verify_modes)}")
+    if toolchain_cfg:
+        cfg_parts.append(f"toolchain={','.join(sorted(toolchain_cfg.keys()))}")
+    cfg_parts.append(f"来源: {', '.join(cfg_sources)}")
     add_check(
         "effective_config",
         "config",
         "INFO",
         "当前仓库生效配置",
-        f"packs={','.join(repo_cfg['packs'])} | critical_paths={len(repo_cfg.get('critical_paths', []))} | 来源: {', '.join(cfg_sources)}",
+        " | ".join(cfg_parts),
     )
 
     # 9b. Offline prompt habit store (Antigravity + Codex)
@@ -376,30 +391,59 @@ def collect_doctor_status() -> Dict[str, Any]:
         )
     add_check("prompt_store", "audit", ps_status, "用户提问归集索引", ps_detail)
 
-    # 10. JDK version
+    # 10. JDK version (project-aware instead of hardcoded Java 8)
+    cwd_stack = detect_repo_stack(os.getcwd())
+    expected_java_major = cwd_stack.get("java_major") if cwd_stack.get("is_java_project") else None
+    expected_java_ver = cwd_stack.get("java_version") if cwd_stack.get("is_java_project") else None
+    expected_java_src = cwd_stack.get("java_version_source") or "unknown"
+
     jdk_status = "INFO"
     jdk_raw = "未检测到 java 命令"
+    detected_major = None
     is_java8 = False
+    matches_project = None
     try:
         r = subprocess.run(["java", "-version"], capture_output=True, text=True)
         out = r.stdout + r.stderr
         first_line = out.splitlines()[0] if out.splitlines() else "Unknown"
         jdk_raw = first_line
-        if "1.8" in first_line or '"8' in first_line:
-            is_java8 = True
-            jdk_status = "OK"
-            add_check("jdk", "runtime", "OK", "当前 JDK 版本", f"{first_line} (标准 Java 8)")
+        detected_major = parse_java_major(first_line)
+        is_java8 = detected_major == 8
+
+        if expected_java_major is not None:
+            matches_project = detected_major == expected_java_major
+            if matches_project:
+                jdk_status = "OK"
+                add_check(
+                    "jdk",
+                    "runtime",
+                    "OK",
+                    "当前 JDK 版本",
+                    f"{first_line} (匹配项目期望 JDK {expected_java_ver or expected_java_major}, 来源: {expected_java_src})",
+                )
+            else:
+                add_check(
+                    "jdk",
+                    "runtime",
+                    "INFO",
+                    "当前系统默认 JDK",
+                    f"{first_line} (当前项目期望 JDK {expected_java_ver or expected_java_major} [来源: {expected_java_src}]，agent-verify 将自动定位)",
+                )
         else:
-            add_check(
-                "jdk",
-                "runtime",
-                "INFO",
-                "当前系统默认 JDK",
-                f"{first_line} (可通过 agent-verify 精准定位本地 JDK 8)",
-            )
+            jdk_status = "OK" if detected_major is not None else "INFO"
+            add_check("jdk", "runtime", jdk_status, "当前系统默认 JDK", first_line)
     except Exception:
         add_check("jdk", "runtime", "INFO", "JDK 环境", "未检测到 java 命令")
-    jdk_info = {"status": jdk_status, "raw_version": jdk_raw, "is_java8": is_java8}
+    jdk_info = {
+        "status": jdk_status,
+        "raw_version": jdk_raw,
+        "detected_major": detected_major,
+        "expected_version": expected_java_ver,
+        "expected_major": expected_java_major,
+        "expected_source": expected_java_src if expected_java_major is not None else None,
+        "matches_project": matches_project,
+        "is_java8": is_java8,
+    }
 
     summary_counts = {"ok": 0, "warn": 0, "fail": 0, "info": 0}
     for chk in checks:
@@ -434,7 +478,7 @@ def format_doctor_text(report: Dict[str, Any]) -> str:
     """Format doctor diagnostics into the standard terminal output."""
     lines: List[str] = [
         "======================================================================",
-        f"  🏥 Java AI Local Guard (java-guard v{report['version']}) 环境健康诊断",
+        f"  🏥 AI Local Guard (ai-guard v{report['version']}) 环境健康诊断",
         "======================================================================",
     ]
 
@@ -518,17 +562,31 @@ def format_doctor_text(report: Dict[str, Any]) -> str:
 
     ec = report.get("effective_config")
     if ec:
-        lines.append(
-            f"  [INFO] 当前生效配置: packs={','.join(ec.get('packs', []))} | critical_paths={ec.get('critical_paths_count', 0)} | 来源: {', '.join(ec.get('sources', ['defaults']))}"
-        )
+        ec_parts = [
+            f"packs={','.join(ec.get('packs', []))}",
+            f"critical_paths={ec.get('critical_paths_count', 0)}",
+        ]
+        if ec.get("verify_modes"):
+            ec_parts.append(f"verify={','.join(ec['verify_modes'])}")
+        if ec.get("toolchain"):
+            ec_parts.append(f"toolchain={','.join(sorted(ec['toolchain'].keys()))}")
+        ec_parts.append(f"来源: {', '.join(ec.get('sources', ['defaults']))}")
+        lines.append(f"  [INFO] 当前生效配置: {' | '.join(ec_parts)}")
 
     jdk = report["jdk"]
-    if jdk["is_java8"]:
-        lines.append(f"  [OK] 当前 JDK 版本: {jdk['raw_version']} (标准 Java 8)")
+    if jdk.get("expected_major") is not None:
+        exp_label = jdk.get("expected_version") or str(jdk["expected_major"])
+        exp_src = jdk.get("expected_source") or "detected"
+        if jdk.get("matches_project"):
+            lines.append(f"  [OK] 当前 JDK 版本: {jdk['raw_version']} (匹配项目期望 JDK {exp_label}, 来源: {exp_src})")
+        elif jdk["raw_version"] != "未检测到 java 命令":
+            lines.append(
+                f"  [INFO] 当前系统默认 JDK: {jdk['raw_version']} (项目期望 JDK {exp_label} [来源: {exp_src}]，agent-verify 将自动定位)"
+            )
+        else:
+            lines.append(f"  [INFO] 未检测到 java 命令 (项目期望 JDK {exp_label} [来源: {exp_src}])")
     elif jdk["raw_version"] != "未检测到 java 命令":
-        lines.append(
-            f"  [INFO] 当前系统默认 JDK: {jdk['raw_version']} (可通过 agent-verify 精准定位本地 JDK 8)"
-        )
+        lines.append(f"  [OK] 当前系统默认 JDK: {jdk['raw_version']}")
     else:
         lines.append("  [INFO] 未检测到 java 命令")
 
@@ -561,7 +619,7 @@ def inspect_repo_guard_status(repo_path: str) -> Dict[str, Any]:
     if not exists:
         return base_res
 
-    base_res["stack"] = detect_repo_java_stack(abs_repo)
+    base_res["stack"] = detect_repo_stack(abs_repo)
 
     if not is_git_repo(abs_repo):
         return base_res
@@ -592,7 +650,7 @@ def inspect_repo_guard_status(repo_path: str) -> Dict[str, Any]:
         if git_dir:
             if not os.path.isabs(git_dir):
                 git_dir = os.path.join(abs_repo, git_dir)
-            receipt_path = os.path.join(git_dir, ".java_guard_verified")
+            receipt_path = os.path.join(git_dir, ".ai_guard_verified")
             if os.path.isfile(receipt_path):
                 with open(receipt_path, "r", encoding="utf-8") as fp:
                     data = json.load(fp)

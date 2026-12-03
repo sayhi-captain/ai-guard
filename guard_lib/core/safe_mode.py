@@ -23,7 +23,7 @@ def fail_open(
     Record a non-fatal error in Safe Mode and return `default`.
 
     Replaces bare `except Exception: pass` so errors remain observable via
-    `get_safe_mode_events()`, `JAVA_GUARD_DEBUG=1`, and optional debug audit log.
+    `get_safe_mode_events()`, `AI_GUARD_DEBUG=1`, and optional debug audit log.
     """
     entry = {
         "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -34,17 +34,17 @@ def fail_open(
     if len(_SAFE_MODE_EVENTS) < _MAX_IN_MEMORY_EVENTS:
         _SAFE_MODE_EVENTS.append(entry)
 
-    if os.environ.get("JAVA_GUARD_DEBUG") == "1":
+    if os.environ.get("AI_GUARD_DEBUG") == "1":
         print(
-            f"[java-guard safe-mode] {context}: {type(exc).__name__}: {exc}",
+            f"[ai-guard safe-mode] {context}: {type(exc).__name__}: {exc}",
             file=sys.stderr,
         )
 
-    if audit and os.environ.get("JAVA_GUARD_NO_SAFE_MODE_AUDIT") != "1":
+    if audit and os.environ.get("AI_GUARD_NO_SAFE_MODE_AUDIT") != "1":
         try:
             from guard_lib import BASE_DIR
 
-            audit_dir = os.environ.get("JAVA_GUARD_AUDIT_DIR") or os.path.join(BASE_DIR, "audit")
+            audit_dir = os.environ.get("AI_GUARD_AUDIT_DIR") or os.path.join(BASE_DIR, "audit")
             os.makedirs(audit_dir, exist_ok=True)
             log_file = os.path.join(audit_dir, "safe_mode.jsonl")
             with open(log_file, "a", encoding="utf-8") as fp:

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# java-guard 一键卸载与状态还原脚本 v3.1
+# ai-guard 一键卸载与状态还原脚本 v3.1
 # 支持:
-#   --restore-agents    无损清理 Antigravity / Claude Code / Codex 中的 java-ai-guard Hooks 与规则引用
+#   --restore-agents    无损清理 Antigravity / Claude Code / Codex 中的 ai-guard Hooks 与规则引用
 # ==============================================================================
 
 GUARD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,7 +22,7 @@ for arg in "$@"; do
 done
 
 echo "======================================================================"
-echo "  🧹 正在卸载 Java AI Local Guard 全局配置..."
+echo "  🧹 正在卸载 AI Local Guard 全局配置..."
 echo "======================================================================"
 
 # 1. 恢复 Git 全局 Hooks 状态 (优先还原安装时的备份)
@@ -46,18 +46,18 @@ fi
 # 2. 自动清理 Shell rc 配置文件中的 PATH (仅清理精确标记块，绝不误删无关内容)
 echo "==> [2/3] 自动清理 Shell 环境变量配置 (PATH)..."
 CLEANED=0
-START_MARK="# >>> java-ai-guard PATH begin >>>"
-END_MARK="# <<< java-ai-guard PATH end <<<"
-
 for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile"; do
     if [ -f "$rc" ]; then
-        if grep -Fq "$START_MARK" "$rc" 2>/dev/null; then
-            sed -i.bak "/# >>> java-ai-guard PATH begin >>>/,/# <<< java-ai-guard PATH end <<</d" "$rc" && rm -f "${rc}.bak"
-            echo "    已从 $rc 中移除 java-ai-guard 环境变量标记块"
-            CLEANED=$((CLEANED + 1))
-        elif grep -Eq "export PATH=.*java-ai-guard/bin" "$rc" 2>/dev/null; then
-            sed -i.bak "/# Java AI Local Guard/d; /export PATH=.*java-ai-guard\/bin/d" "$rc" && rm -f "${rc}.bak"
-            echo "    已从 $rc 中移除旧版 java-ai-guard 环境变量行"
+        if grep -Eq "# >>> (java-)?ai-guard PATH begin >>>|export PATH=.*(java-)?ai-guard/bin" "$rc" 2>/dev/null; then
+            python3 - "$rc" <<'PYCLEAN'
+import re, sys
+p = sys.argv[1]
+raw = open(p, encoding="utf-8", errors="ignore").read()
+cleaned = re.sub(r"\n?# >>> (?:java-)?ai-guard PATH begin >>>[\s\S]*?# <<< (?:java-)?ai-guard PATH end <<<\n?", "\n", raw)
+lines = [ln for ln in cleaned.splitlines() if not re.search(r"export PATH=.*(?:java-)?ai-guard/bin", ln)]
+open(p, "w", encoding="utf-8").write("\n".join(lines).rstrip() + "\n")
+PYCLEAN
+            echo "    已从 $rc 中移除 ai-guard 环境变量配置"
             CLEANED=$((CLEANED + 1))
         fi
     fi
@@ -70,6 +70,7 @@ fi
 # 3. 可选: 无损清理 AI Agent Hooks 与规则引用
 echo "==> [3/3] 检查 AI Agent Hooks 清理..."
 if [ $RESTORE_AGENTS -eq 1 ]; then
+    git config --global --unset ai-guard.verifyGate 2>/dev/null || true
     git config --global --unset java-guard.verifyGate 2>/dev/null || true
     python3 - <<'PYEOF'
 import json
@@ -119,12 +120,16 @@ if os.path.isfile(agy_hooks):
     try:
         with open(agy_hooks, "r", encoding="utf-8") as fp:
             data = json.load(fp)
-        if isinstance(data, dict) and "java-ai-guard" in data:
-            del data["java-ai-guard"]
+        changed = False
+        for k in ("ai-guard", "java-ai-guard"):
+            if isinstance(data, dict) and k in data:
+                del data[k]
+                changed = True
+        if changed:
             with open(agy_hooks, "w", encoding="utf-8") as fp:
                 json.dump(data, fp, indent=2, ensure_ascii=False)
                 fp.write("\n")
-            print("    ✅ 已从 ~/.gemini/config/hooks.json 移除 java-ai-guard")
+            print("    ✅ 已从 ~/.gemini/config/hooks.json 移除 ai-guard")
     except Exception as e:
         print(f"    ⚠️ 清理 {agy_hooks} 失败: {e}")
 
@@ -149,7 +154,7 @@ claude_md = os.path.join(home, ".claude", "CLAUDE.md")
 if os.path.isfile(claude_md):
     try:
         with open(claude_md, "r", encoding="utf-8") as fp:
-            lines = [ln for ln in fp.read().splitlines() if "java-ai-guard/rules/AGENTS-SYSTEM-PROMPT.md" not in ln]
+            lines = [ln for ln in fp.read().splitlines() if "rules/AGENTS-SYSTEM-PROMPT.md" not in ln]
         with open(claude_md, "w", encoding="utf-8") as fp:
             txt = "\n".join(lines).strip()
             fp.write((txt + "\n") if txt else "")

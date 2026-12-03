@@ -2,50 +2,118 @@
 """
 Rule Pack Registry
 ------------------
-Strict isolation between public/universal rules ('common'), team-specific rules ('team'),
-and optional repository-local declarative packs (`<repo>/.java-guard/packs/*.json`).
+Three-tier layered isolation:
+- `core`     (scope: core)     : Language-agnostic AI code quality & universal security rules
+- `java`     (scope: language) : Java 8 legacy stack & Java static security rules (under languages/java/)
+- `team`     (scope: team)     : Company/team-specific production incident & middleware rules
+- `local`    (scope: local)    : Repository-local declarative packs (`<repo>/.ai-guard/packs/*.json`)
+
+Composite alias:
+- `common` -> (`core`, `java`) for convenient public/non-team selection.
 """
 
 import os
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 
-from guard_lib.packs import common as common_pack
+from guard_lib.packs import core as core_pack
 from guard_lib.packs import team as team_pack
+from guard_lib.packs.languages import java as java_pack
 from guard_lib.packs.local_loader import load_repo_local_rules
 from guard_lib.packs.metadata import RULE_METADATA, resolve_rule_stage
 
 PACKS: Dict[str, Any] = {
-    "common": common_pack,
+    "core": core_pack,
+    "java": java_pack,
     "team": team_pack,
 }
 
-DEFAULT_PACK_ORDER: List[str] = ["common", "team"]
+DEFAULT_PACK_ORDER: List[str] = ["core", "java", "team"]
+
+PACK_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "common": ("core", "java"),
+}
 
 
-def parse_pack_selection(packs_arg: Optional[str] = None) -> Set[str]:
+def normalize_enabled_packs(enabled_packs: Optional[Iterable[str]]) -> Optional[Set[str]]:
+    """Expand pack aliases (such as 'common' -> {'core', 'java'}) into concrete pack names."""
+    if enabled_packs is None:
+        return None
+    resolved: Set[str] = set()
+    for raw_name in enabled_packs:
+        name = str(raw_name).strip().lower()
+        if not name:
+            continue
+        if name == "all":
+            resolved.update(DEFAULT_PACK_ORDER)
+        elif name in PACK_ALIASES:
+            resolved.update(PACK_ALIASES[name])
+        elif name in PACKS:
+            resolved.add(name)
+    return resolved
+
+
+def _resolve_auto_packs(repo_path: Optional[str]) -> Set[str]:
+    """Resolve 'auto' pack selection to 'core' plus detected built-in language packs."""
+    resolved: Set[str] = {"core"}
+    if not repo_path:
+        return resolved
+    from guard_lib.core.stack_detector import detect_repo_stack
+
+    stack = detect_repo_stack(repo_path)
+    for lang in stack.get("languages") or []:
+        if lang in PACKS:
+            resolved.add(lang)
+    return resolved
+
+
+def parse_pack_selection(
+    packs_arg: Optional[str] = None,
+    repo_path: Optional[str] = None,
+) -> Set[str]:
     """
-    Parse --packs CLI option or JAVA_GUARD_PACKS env var.
+    Parse --packs CLI option, AI_GUARD_PACKS env var, or repo `.ai-guard/config.json`.
+    Supports concrete packs (core, java, team), alias (common -> core,java), 'auto', and 'all'.
     Raises ValueError on unknown pack names.
     """
-    raw = packs_arg if packs_arg is not None else os.environ.get("JAVA_GUARD_PACKS", "")
-    if not raw or raw.strip().lower() == "all":
+    raw = packs_arg if packs_arg is not None else os.environ.get("AI_GUARD_PACKS", "")
+    items: List[str] = []
+    if raw and raw.strip():
+        items = [p.strip().lower() for p in raw.split(",") if p.strip()]
+    elif repo_path:
+        from guard_lib.core.config import load_repo_config
+
+        repo_cfg = load_repo_config(repo_path)
+        if repo_cfg.get("packs_configured"):
+            items = [str(p).strip().lower() for p in repo_cfg.get("packs", []) if str(p).strip()]
+
+    if not items:
         return set(DEFAULT_PACK_ORDER)
 
     selected: Set[str] = set()
-    for item in raw.split(","):
-        name = item.strip().lower()
-        if not name:
+    for name in items:
+        if name == "all":
+            selected.update(DEFAULT_PACK_ORDER)
+            continue
+        if name == "auto":
+            selected.update(_resolve_auto_packs(repo_path))
+            continue
+        if name in PACK_ALIASES:
+            selected.update(PACK_ALIASES[name])
             continue
         if name not in PACKS:
-            valid = ", ".join(DEFAULT_PACK_ORDER)
+            valid = ", ".join(DEFAULT_PACK_ORDER + list(PACK_ALIASES.keys()) + ["auto", "all"])
             raise ValueError(f"Unknown rule pack '{name}'. Available packs: {valid}")
         selected.add(name)
 
     return selected or set(DEFAULT_PACK_ORDER)
 
 
-def _iter_selected_packs(enabled_packs: Optional[Set[str]] = None) -> List[Any]:
-    names = DEFAULT_PACK_ORDER if enabled_packs is None else [p for p in DEFAULT_PACK_ORDER if p in enabled_packs]
+def _iter_selected_packs(enabled_packs: Optional[Iterable[str]] = None) -> List[Any]:
+    if enabled_packs is None:
+        names = DEFAULT_PACK_ORDER
+    else:
+        normalized = normalize_enabled_packs(enabled_packs) or set()
+        names = [p for p in DEFAULT_PACK_ORDER if p in normalized]
     return [PACKS[name] for name in names]
 
 
@@ -67,7 +135,7 @@ def list_packs(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
                 {
                     "name": "local",
                     "scope": "local",
-                    "description": "仓库本地声明式规则包 (.java-guard/packs/*.json)",
+                    "description": "仓库本地声明式规则包 (.ai-guard/packs/*.json)",
                     "rule_ids": [r["id"] for r in local_rules],
                     "branch_rules": [],
                     "rule_count": len(local_rules),
@@ -114,7 +182,7 @@ def get_frozen_rules(enabled_packs: Optional[Set[str]] = None) -> Set[str]:
 
 
 def get_rule_pack_map() -> Dict[str, str]:
-    """Map every rule_id to its pack name ('common' or 'team')."""
+    """Map every rule_id to its pack name ('core', 'java', or 'team')."""
     mapping: Dict[str, str] = {}
     for name in DEFAULT_PACK_ORDER:
         mod = PACKS[name]
@@ -128,9 +196,13 @@ def get_rule_pack_map() -> Dict[str, str]:
 def _resolve_rule_category(rule_id: str, pack_name: str) -> str:
     if pack_name.startswith("local"):
         return "仓库本地规则"
-    if pack_name == "common":
-        if rule_id.startswith("AI-HYGIENE-"):
-            return "AI 代码质量"
+    if pack_name == "core":
+        if rule_id.startswith("SECURITY-"):
+            return "通用静态安全"
+        return "AI 代码质量"
+    if pack_name == "java":
+        if rule_id.startswith("SECURITY-"):
+            return "Java 静态安全"
         return "Java 8 遗留栈"
     if rule_id.startswith("LESSON-"):
         return "团队生产事故防线"

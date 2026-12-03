@@ -1,6 +1,6 @@
 // Authenticated API client for guard-ui loopback server.
 
-const TOKEN_STORAGE_KEY = "java_guard_ui_token";
+const TOKEN_STORAGE_KEY = "ai_guard_ui_token";
 let onUnauthorizedCb = null;
 
 export function setUnauthorizedHandler(fn) {

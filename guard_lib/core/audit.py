@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import uuid
 from typing import Any, Dict, List, Optional
 
 try:
@@ -15,7 +16,7 @@ except ImportError:
     HAS_FCNTL = False
 
 from guard_lib import BASE_DIR
-from guard_lib.core.git_utils import get_git_context, is_guard_fixture_path
+from guard_lib.core.git_utils import get_git_context, is_guard_fixture_path, run_git
 from guard_lib.core.models import Violation
 from guard_lib.core.safe_mode import fail_open
 
@@ -30,9 +31,9 @@ _OS_TEMP_PREFIXES = (
 def classify_audit_source(repo_path: Optional[str] = None, file_path: Optional[str] = None) -> str:
     """
     Classify audit event origin as 'test', 'adhoc', or 'real'.
-    Respects JAVA_GUARD_AUDIT_SOURCE env override, detects fixture paths and OS temp dirs.
+    Respects AI_GUARD_AUDIT_SOURCE env override, detects fixture paths and OS temp dirs.
     """
-    env_src = os.environ.get("JAVA_GUARD_AUDIT_SOURCE", "").strip().lower()
+    env_src = os.environ.get("AI_GUARD_AUDIT_SOURCE", "").strip().lower()
     if env_src in ("test", "adhoc", "real"):
         return env_src
 
@@ -55,8 +56,8 @@ def classify_audit_source(repo_path: Optional[str] = None, file_path: Optional[s
 
 
 def get_audit_dir() -> str:
-    """Resolve current audit directory dynamically from JAVA_GUARD_AUDIT_DIR."""
-    return os.environ.get("JAVA_GUARD_AUDIT_DIR") or os.path.join(BASE_DIR, "audit")
+    """Resolve current audit directory dynamically from AI_GUARD_AUDIT_DIR."""
+    return os.environ.get("AI_GUARD_AUDIT_DIR") or os.path.join(BASE_DIR, "audit")
 
 
 def rotate_log_if_needed(log_file: str) -> None:
@@ -143,7 +144,7 @@ def log_audit_events(
         _write_jsonl_records(log_file, records)
     except Exception as exc:
         fail_open("audit.log_audit_events", exc)
-        print(f"[java-guard] Audit logging warning: {exc}", file=sys.stderr)
+        print(f"[ai-guard] Audit logging warning: {exc}", file=sys.stderr)
 
 
 def log_agent_hook_event(
@@ -195,26 +196,195 @@ def log_agent_hook_event(
         fail_open("audit.log_agent_hook_event", exc)
 
 
+def _resolve_head_commit(repo_path: str) -> str:
+    if not repo_path or not os.path.isdir(repo_path):
+        return ""
+    try:
+        r = run_git(repo_path, ["rev-parse", "-q", "--verify", "HEAD"])
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except OSError as exc:
+        return str(fail_open("audit.resolve_head_commit", exc, default=""))
+
+
+def supersede_lesson(
+    target_id_or_tag: str,
+    superseded_by: str = "",
+    audit_dir: Optional[str] = None,
+) -> int:
+    """Mark matching active lesson(s) (by id or tag) in lessons.jsonl as superseded; returns updated count."""
+    target = (target_id_or_tag or "").strip()
+    if not target:
+        return 0
+    log_file = os.path.join(audit_dir or get_audit_dir(), "lessons.jsonl")
+    if not os.path.isfile(log_file):
+        return 0
+
+    updated = 0
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(log_file, "r+", encoding="utf-8") as fp:
+        if HAS_FCNTL:
+            fcntl.flock(fp.fileno(), fcntl.LOCK_EX)
+        try:
+            lines = fp.read().splitlines()
+            new_lines: List[str] = []
+            for raw in lines:
+                stripped = raw.strip()
+                if not stripped:
+                    continue
+                try:
+                    rec = json.loads(stripped)
+                except ValueError:
+                    new_lines.append(raw)
+                    continue
+                if (
+                    isinstance(rec, dict)
+                    and rec.get("status", "active") != "superseded"
+                    and (rec.get("id") == target or rec.get("tag") == target)
+                ):
+                    rec["status"] = "superseded"
+                    rec["superseded_by"] = superseded_by.strip() or "manual"
+                    rec["superseded_at"] = now_str
+                    updated += 1
+                new_lines.append(json.dumps(rec, ensure_ascii=False))
+            if updated:
+                fp.seek(0)
+                fp.write("\n".join(new_lines) + "\n")
+                fp.truncate()
+                fp.flush()
+        finally:
+            if HAS_FCNTL:
+                try:
+                    fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+                except (IOError, OSError) as exc:
+                    fail_open("audit.supersede_unlock", exc)
+    return updated
+
+
 def record_manual_lesson(
     tag: str,
     summary: str,
     scope: str = "team",
     repo_path: Optional[str] = None,
+    applies_to: Optional[List[str]] = None,
+    commit: str = "",
+    supersedes: str = "",
 ) -> Dict[str, Any]:
-    """记录人工/Review 发现的高频踩坑事件，用于 >=2 次聚类沉淀"""
+    """记录人工/Review 发现的高频踩坑事件，支持绑定 commit/applies_to 与自动废弃旧结论"""
     audit_dir = get_audit_dir()
     ctx = get_git_context(repo_path)
-    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    record = {
+    now = datetime.datetime.now()
+    now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+    lesson_id = f"LS-{now.strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:4]}"
+    resolved_commit = commit.strip() or _resolve_head_commit(ctx["repo_path"])
+    norm_applies = [p.strip() for p in (applies_to or []) if p and p.strip()]
+
+    superseded_count = 0
+    if supersedes and supersedes.strip():
+        superseded_count = supersede_lesson(
+            supersedes.strip(), superseded_by=lesson_id, audit_dir=audit_dir
+        )
+
+    record: Dict[str, Any] = {
+        "id": lesson_id,
         "timestamp": now_str,
         "source": classify_audit_source(ctx["repo_path"]),
         "tag": tag.strip(),
         "summary": summary.strip(),
         "scope": scope.strip(),
+        "status": "active",
+        "superseded_by": "",
+        "commit": resolved_commit,
+        "applies_to": norm_applies,
         "repo_path": ctx["repo_path"],
         "branch": ctx["branch"],
         "commit_user": ctx["commit_user"],
     }
+    if supersedes and supersedes.strip():
+        record["supersedes"] = supersedes.strip()
+        record["superseded_count"] = superseded_count
+
     log_file = os.path.join(audit_dir, "lessons.jsonl")
     _write_jsonl_records(log_file, [record])
     return record
+
+
+VALID_FEEDBACK_DISPOSITIONS = ("fixed", "rejected", "intentional", "ignored")
+
+
+def log_review_run(
+    repo_path: str,
+    branch: str,
+    round_num: int,
+    converged: bool,
+    important_count: int,
+    nit_count: int,
+    profile: str = "full",
+    incremental: bool = False,
+    source: Optional[str] = None,
+) -> None:
+    """Record a tracked review round in audit/review_runs.jsonl for cycles-to-pass analytics."""
+    try:
+        ctx = get_git_context(repo_path) if repo_path and os.path.isdir(repo_path) else {
+            "repo_path": repo_path or "",
+            "branch": branch or "unknown",
+            "commit_user": "unknown",
+        }
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        rec_source = source or classify_audit_source(ctx.get("repo_path", ""))
+        record = {
+            "timestamp": now_str,
+            "event_type": "REVIEW_RUN",
+            "source": rec_source,
+            "repo_path": ctx.get("repo_path", ""),
+            "branch": branch or ctx.get("branch", "unknown"),
+            "commit_user": ctx.get("commit_user", "unknown"),
+            "round": int(round_num),
+            "converged": bool(converged),
+            "important_count": int(important_count),
+            "nit_count": int(nit_count),
+            "profile": profile or "full",
+            "incremental": bool(incremental),
+        }
+        log_file = os.path.join(get_audit_dir(), "review_runs.jsonl")
+        _write_jsonl_records(log_file, [record])
+    except Exception as exc:
+        fail_open("audit.log_review_run", exc)
+
+
+def record_review_feedback(
+    rule_id: str,
+    disposition: str,
+    note: str = "",
+    file_path: str = "",
+    repo_path: Optional[str] = None,
+    source: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Record human disposition (fixed/rejected/intentional/ignored) for a review or rule finding."""
+    disp = (disposition or "").strip().lower()
+    if disp not in VALID_FEEDBACK_DISPOSITIONS:
+        raise ValueError(
+            f"Invalid disposition '{disposition}'. Must be one of: {', '.join(VALID_FEEDBACK_DISPOSITIONS)}"
+        )
+    audit_dir = get_audit_dir()
+    ctx = get_git_context(repo_path) if repo_path and os.path.isdir(repo_path) else {
+        "repo_path": os.path.abspath(repo_path) if repo_path else os.getcwd(),
+        "branch": "unknown",
+        "commit_user": "unknown",
+    }
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    record = {
+        "timestamp": now_str,
+        "event_type": "REVIEW_FEEDBACK",
+        "source": source or classify_audit_source(ctx.get("repo_path", ""), file_path),
+        "rule_id": (rule_id or "").strip(),
+        "disposition": disp,
+        "note": (note or "").strip()[:300],
+        "file_path": (file_path or "").strip()[:240],
+        "repo_path": ctx.get("repo_path", ""),
+        "branch": ctx.get("branch", "unknown"),
+        "commit_user": ctx.get("commit_user", "unknown"),
+    }
+    log_file = os.path.join(audit_dir, "review_feedback.jsonl")
+    _write_jsonl_records(log_file, [record])
+    return record
+

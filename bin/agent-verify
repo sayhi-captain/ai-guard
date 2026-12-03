@@ -1,22 +1,32 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# agent-verify: 专为 AI Agent 设计的分层、快速、受控本地验证脚本 (v3.1)
-# 支持:
-#   - 默认模式: 锁定 JDK 8 并执行变动模块 test-compile
-#   - --changed-tests: 分层测试，仅运行与当前变动类关联的单元测试 (*Test/*Tests/*IT)
-#   - --run-tests / --full-verify: 执行完整单元测试 (mvn test)
-#   - 验证通过后自动签发 .git/.java_guard_verified 凭证供 pre-push 门禁核验
+# agent-verify: 专为 AI Agent 设计的多语言分层、可插拔、受控本地验证脚本 (v3.2)
+# 优先级: 项目自定义 (.ai-guard/config.json -> verify / toolchain) > 自动探测默认适配器
+# 自动识别项目技术栈:
+#   - Java / Maven (pom.xml) & Gradle (build.gradle / build.gradle.kts):
+#       按项目声明或配置的目标 JDK 版本动态定位本地 JDK（不再写死 JDK 1.8）
+#   - Node / TypeScript (package.json): 自动适配 pnpm / yarn / bun / npm
+#   - Python (pyproject.toml / pytest.ini / setup.py / tests): 自动适配 uv / pytest / unittest / tests/run-tests.sh
+#   - Go (go.mod): 支持 go build / 变动包 go test / 全量 go test ./...
+#   - Rust (Cargo.toml): 支持 cargo check / cargo test
+# 验证通过后自动签发 .git/.ai_guard_verified 凭证供 pre-push 门禁核验
 # ==============================================================================
 
-ALLOW_MODERN_JDK=0
+ALLOW_JDK_MISMATCH=0
+ALLOW_TEST_REDUCTION=0
 VERIFY_MODE="compile"   # compile | changed-tests | full
 FULL_REPO_VERIFY=0
 SINCE_REF=""
+GUARD_ROOT="$(python3 -c 'import os,sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "$0" 2>/dev/null || (cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd))"
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --allow-modern-jdk)
-            ALLOW_MODERN_JDK=1
+        --allow-modern-jdk|--allow-jdk-mismatch)
+            ALLOW_JDK_MISMATCH=1
+            shift
+            ;;
+        --allow-test-reduction)
+            ALLOW_TEST_REDUCTION=1
             shift
             ;;
         --changed-tests)
@@ -41,12 +51,18 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
         --help|-h)
-            echo "用法: agent-verify [--allow-modern-jdk] [--since <ref>] [--changed-tests | --run-tests | --full-verify]"
-            echo "  --allow-modern-jdk  允许非 JDK 8 环境执行验证"
-            echo "  --since <ref>       对比指定 Git 基准 (如 origin/master) 计算变动文件"
-            echo "  --changed-tests     仅运行与 Git 变动类匹配的单元测试 (分层测试，推荐局部开发使用)"
-            echo "  --run-tests         执行变动模块单元测试 (mvn test)"
-            echo "  --full-verify       执行全量回归单元测试 (mvn test，发版前使用)"
+            echo "用法: agent-verify [--allow-jdk-mismatch | --allow-modern-jdk] [--allow-test-reduction] [--since <ref>] [--changed-tests | --run-tests | --full-verify]"
+            echo "  --allow-jdk-mismatch    允许使用与项目声明版本不一致的本地 JDK 执行验证 (兼容 --allow-modern-jdk)"
+            echo "  --allow-modern-jdk      --allow-jdk-mismatch 的向后兼容别名"
+            echo "  --allow-test-reduction  开发者确认合理测试重构后放行测试数量/断言减少检查"
+            echo "  --since <ref>           对比指定 Git 基准 (如 origin/main) 计算变动文件"
+            echo "  --changed-tests         仅运行与 Git 变动文件匹配的单元测试 (分层测试，推荐局部开发使用)"
+            echo "  --run-tests             执行变动模块/项目单元测试"
+            echo "  --full-verify           执行全量回归验证 (发版前使用)"
+            echo ""
+            echo "项目定制 (.ai-guard/config.json):"
+            echo "  toolchain.java.version  显式锁定项目目标 JDK 版本 (如 \"1.8\", \"17\", \"21\")"
+            echo "  verify.{compile,changed_tests,run_tests,full}  覆写各模式验证命令，解耦具体构建工具"
             exit 0
             ;;
         *)
@@ -56,63 +72,114 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# 1. 跨平台定位本地 JDK 8 (macOS / Linux)
-if [ -x "/usr/libexec/java_home" ]; then
-    JAVA8_HOME=$(/usr/libexec/java_home -v 1.8 2>/dev/null)
-    if [ -n "$JAVA8_HOME" ]; then
-        export JAVA_HOME="$JAVA8_HOME"
-    fi
-elif [ -n "$JAVA8_HOME" ] && [ -d "$JAVA8_HOME" ]; then
-    export JAVA_HOME="$JAVA8_HOME"
-else
-    for candidate in \
-        /usr/lib/jvm/java-8-openjdk* \
-        /usr/lib/jvm/java-1.8.0-openjdk* \
-        /usr/lib/jvm/jdk1.8.0* \
-        /usr/java/jdk1.8* \
-        /opt/jdk1.8*; do
-        if [ -d "$candidate" ] && [ -x "$candidate/bin/java" ]; then
-            export JAVA_HOME="$candidate"
+# 1. 统一解析项目技术栈与 .ai-guard/config.json 自定义配置 (单一事实源)
+META_LINES=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
+import os, sys
+from guard_lib.core.config import load_repo_config
+from guard_lib.core.stack_detector import detect_repo_stack
+
+mode = sys.argv[1]
+full_repo = sys.argv[2] == "1"
+cwd = os.getcwd()
+stack = detect_repo_stack(cwd)
+cfg = load_repo_config(cwd)
+verify_cfg = cfg.get("verify") or {}
+
+# Detect primary build stack (Maven -> Gradle -> Node -> Python -> Go -> Rust)
+detected = "unknown"
+if os.path.isfile("pom.xml"):
+    detected = "maven"
+elif any(os.path.isfile(fn) for fn in ("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")):
+    detected = "gradle"
+elif os.path.isfile("package.json"):
+    detected = "node"
+elif any(os.path.isfile(fn) for fn in ("pyproject.toml", "pytest.ini", "setup.py", "setup.cfg", "requirements.txt")) or os.path.isdir("tests"):
+    detected = "python"
+elif os.path.isfile("go.mod"):
+    detected = "go"
+elif os.path.isfile("Cargo.toml"):
+    detected = "rust"
+elif isinstance(verify_cfg, dict) and any(isinstance(verify_cfg.get(k), str) and verify_cfg.get(k).strip() for k in ("compile", "changed_tests", "run_tests", "full")):
+    detected = "custom"
+
+custom_key = ""
+custom_cmd = ""
+if isinstance(verify_cfg, dict):
+    if mode == "compile":
+        cand_keys = ("compile",)
+    elif mode == "changed-tests":
+        cand_keys = ("changed_tests", "run_tests", "compile")
+    elif full_repo:
+        cand_keys = ("full", "run_tests")
+    else:
+        cand_keys = ("run_tests", "full")
+    for k in cand_keys:
+        v = verify_cfg.get(k)
+        if isinstance(v, str) and v.strip():
+            custom_key = k
+            custom_cmd = v.strip()
             break
-        fi
-    done
-fi
 
-if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
-    export PATH="$JAVA_HOME/bin:$PATH"
-fi
+compile_cmd = verify_cfg.get("compile", "").strip() if isinstance(verify_cfg.get("compile"), str) else ""
 
-echo "==> [agent-verify] 当前使用的 JDK 版本:"
-CURRENT_JAVA_VER=$(java -version 2>&1 | head -n 1)
-echo "$CURRENT_JAVA_VER"
+java_major = "" if stack.get("java_major") is None else str(stack["java_major"])
+java_version = "" if stack.get("java_version") is None else str(stack["java_version"])
+java_source = str(stack.get("java_version_source") or "unknown")
+java_strict = stack.get("java_strict")
+if java_strict is True:
+    strict_flag = "1"
+elif java_strict is False:
+    strict_flag = "0"
+elif java_major:
+    strict_flag = "1"
+else:
+    strict_flag = "0"
 
-if ! echo "$CURRENT_JAVA_VER" | grep -qE '1\.8|\"8[\.-]'; then
-    if [ $ALLOW_MODERN_JDK -eq 1 ]; then
-        echo "⚠️  [警告] 当前检测到的 JDK 版本非 Java 8！因携带 --allow-modern-jdk 已跳过硬阻断。"
-    else
-        echo "❌ [agent-verify 失败] 当前检测到的 JDK 版本为 [$CURRENT_JAVA_VER]，非标准 Java 8 (1.8)！" >&2
-        echo "    本系统要求 Java 8 编译基座，以杜绝现代 Java 9+ API 在运行时引发 NoSuchMethodError 事故。" >&2
-        echo "    处置方案:" >&2
-        echo "    1. 安装 JDK 8 并设置 JAVA_HOME / JAVA8_HOME 环境变量；" >&2
-        echo "    2. 如确需临时放行现代 JDK，请执行: agent-verify --allow-modern-jdk" >&2
-        exit 1
-    fi
-fi
+node_pm = str(stack.get("node_package_manager") or "npm")
+py_cfg = (cfg.get("toolchain") or {}).get("python") or {}
+py_runner = str(py_cfg.get("test_runner") or "").strip().lower()
+if not py_runner and stack.get("python_test_runner") == "uv":
+    py_runner = "uv"
 
-# 2. 检查是否有 pom.xml
-if [ ! -f "pom.xml" ]; then
-    echo "==> [agent-verify] 当前目录未发现 pom.xml，跳过 Maven 验证。"
+for val in (
+    detected,
+    java_major,
+    java_version,
+    java_source,
+    strict_flag,
+    node_pm,
+    py_runner,
+    custom_key,
+    custom_cmd,
+    compile_cmd,
+):
+    print(val.replace("\n", " "))
+' "$VERIFY_MODE" "$FULL_REPO_VERIFY" 2>/dev/null)
+
+DETECTED_STACK=$(printf '%s\n' "$META_LINES" | sed -n '1p')
+TARGET_JAVA_MAJOR=$(printf '%s\n' "$META_LINES" | sed -n '2p')
+TARGET_JAVA_VERSION=$(printf '%s\n' "$META_LINES" | sed -n '3p')
+TARGET_JAVA_SOURCE=$(printf '%s\n' "$META_LINES" | sed -n '4p')
+TARGET_JAVA_STRICT=$(printf '%s\n' "$META_LINES" | sed -n '5p')
+CONFIG_NODE_PM=$(printf '%s\n' "$META_LINES" | sed -n '6p')
+CONFIG_PY_RUNNER=$(printf '%s\n' "$META_LINES" | sed -n '7p')
+CUSTOM_VERIFY_KEY=$(printf '%s\n' "$META_LINES" | sed -n '8p')
+CUSTOM_VERIFY_TPL=$(printf '%s\n' "$META_LINES" | sed -n '9p')
+CUSTOM_VERIFY_COMPILE_TPL=$(printf '%s\n' "$META_LINES" | sed -n '10p')
+
+[ -z "$DETECTED_STACK" ] && DETECTED_STACK="unknown"
+
+if [ "$DETECTED_STACK" = "unknown" ] && [ -z "$CUSTOM_VERIFY_TPL" ]; then
+    echo "==> [agent-verify] 当前目录未识别到受支持的构建配置 (pom.xml / build.gradle / package.json / pyproject.toml / go.mod / Cargo.toml 或 .ai-guard/config.json verify)，跳过自动验证。"
     exit 0
 fi
 
-# 3. 收集 Git 变动文件与变动模块 (兼容 macOS Bash 3.2，不使用关联数组)
-VALID_MODULES=()
+# 2. 收集 Git 变动文件 (兼容 macOS Bash 3.2)
 if [ -n "$SINCE_REF" ]; then
     CHANGED_FILES=$( (git diff --name-only "${SINCE_REF}...HEAD" 2>/dev/null; git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null) | sort -u )
 else
     CHANGED_FILES=$( (git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null; git diff --name-only 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null) | sort -u )
     if [ -z "$CHANGED_FILES" ] && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-        # 已提交但未推送时，回退扫描未推送提交或最新提交的变动文件
         if git rev-parse -q --verify '@{u}' >/dev/null 2>&1; then
             CHANGED_FILES=$(git diff --name-only '@{u}..HEAD' 2>/dev/null | sort -u)
         fi
@@ -122,31 +189,154 @@ else
     fi
 fi
 
-for file in $CHANGED_FILES; do
-    dir=$(dirname "$file")
-    while [ "$dir" != "." ] && [ "$dir" != "/" ] && [ -n "$dir" ]; do
-        if [ -f "$dir/pom.xml" ]; then
-            already_seen=0
-            for vm in "${VALID_MODULES[@]}"; do
-                if [ "$vm" = "$dir" ]; then
-                    already_seen=1
-                    break
-                fi
-            done
-            if [ $already_seen -eq 0 ]; then
-                VALID_MODULES+=("$dir")
-            fi
-            break
-        fi
-        dir=$(dirname "$dir")
-    done
-done
+export ALLOW_FULL_MVN=1
+export ALLOW_FULL_TEST=1
 
-# 4. 计算关联测试类与文件路径 (用于 --changed-tests 与核心链路凭证核验)
+VALID_MODULES=()
 TEST_CLASSES_CSV=""
 TEST_FILES_CSV=""
-if [ "$VERIFY_MODE" = "changed-tests" ] && [ -n "$CHANGED_FILES" ]; then
-    MATCHED_META=$(python3 -c '
+VERIFY_STATUS=0
+RAN_TESTS=0
+VERIFY_SOURCE="auto"
+
+_parse_java_major_from_line() {
+    PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
+import sys
+from guard_lib.core.stack_detector import parse_java_major
+m = parse_java_major(sys.argv[1])
+print("" if m is None else str(m))
+' "$1" 2>/dev/null
+}
+
+_locate_jdk_for_major() {
+    local target_major="$1"
+    local found_home=""
+
+    # 1. Explicit JAVA<major>_HOME env var (e.g. JAVA8_HOME, JAVA17_HOME, JAVA21_HOME)
+    local env_var_name="JAVA${target_major}_HOME"
+    local env_val="${!env_var_name}"
+    if [ -n "$env_val" ] && [ -x "$env_val/bin/java" ]; then
+        echo "$env_val"
+        return 0
+    fi
+
+    # 2. macOS /usr/libexec/java_home
+    if [ -x "/usr/libexec/java_home" ]; then
+        local jh_spec="$target_major"
+        if [ "$target_major" = "8" ]; then
+            jh_spec="1.8"
+        fi
+        found_home=$(/usr/libexec/java_home -v "$jh_spec" 2>/dev/null)
+        if [ -n "$found_home" ] && [ -x "$found_home/bin/java" ]; then
+            echo "$found_home"
+            return 0
+        fi
+    fi
+
+    # 3. Standard Linux / SDKMAN / Adoptium installation roots
+    local candidate=""
+    if [ "$target_major" = "8" ]; then
+        for candidate in \
+            /usr/lib/jvm/java-8-openjdk* \
+            /usr/lib/jvm/java-1.8.0-openjdk* \
+            /usr/lib/jvm/jdk1.8.0* \
+            /usr/lib/jvm/temurin-8* \
+            /usr/java/jdk1.8* \
+            /opt/jdk1.8* \
+            "$HOME"/.sdkman/candidates/java/8.*; do
+            if [ -d "$candidate" ] && [ -x "$candidate/bin/java" ]; then
+                echo "$candidate"
+                return 0
+            fi
+        done
+    else
+        for candidate in \
+            /usr/lib/jvm/java-"${target_major}"-* \
+            /usr/lib/jvm/jdk-"${target_major}"* \
+            /usr/lib/jvm/temurin-"${target_major}"* \
+            /usr/java/jdk-"${target_major}"* \
+            /opt/jdk-"${target_major}"* \
+            "$HOME"/.sdkman/candidates/java/"${target_major}".*; do
+            if [ -d "$candidate" ] && [ -x "$candidate/bin/java" ]; then
+                echo "$candidate"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+_setup_java_toolchain() {
+    if [ -n "$JAVA_HOME" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+        export PATH="$JAVA_HOME/bin:$PATH"
+    fi
+
+    local cur_ver=""
+    local cur_major=""
+    if command -v java >/dev/null 2>&1; then
+        cur_ver=$(java -version 2>&1 | head -n 1)
+        cur_major=$(_parse_java_major_from_line "$cur_ver")
+    fi
+
+    if [ -n "$TARGET_JAVA_MAJOR" ]; then
+        # Only hunt for another JDK if active java does not already match target major
+        if [ "$cur_major" != "$TARGET_JAVA_MAJOR" ]; then
+            local matched_home=""
+            matched_home=$(_locate_jdk_for_major "$TARGET_JAVA_MAJOR" 2>/dev/null)
+            if [ -n "$matched_home" ] && [ -x "$matched_home/bin/java" ]; then
+                export JAVA_HOME="$matched_home"
+                export PATH="$JAVA_HOME/bin:$PATH"
+                cur_ver=$(java -version 2>&1 | head -n 1)
+                cur_major=$(_parse_java_major_from_line "$cur_ver")
+            fi
+        fi
+
+        echo "==> [agent-verify] 检测到 Java 项目 (期望 JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}, 来源: ${TARGET_JAVA_SOURCE})，当前使用的 JDK 版本:"
+        echo "${cur_ver:-未检测到 java 命令}"
+
+        if [ "$cur_major" != "$TARGET_JAVA_MAJOR" ]; then
+            if [ "$ALLOW_JDK_MISMATCH" -eq 1 ] || [ "$TARGET_JAVA_STRICT" = "0" ]; then
+                echo "⚠️  [警告] 当前 JDK 主版本 [${cur_major:-unknown}] 与项目期望版本 [JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}] 不一致，已按策略放行。"
+            else
+                echo "❌ [agent-verify 失败] 当前检测到的 JDK 版本为 [${cur_ver:-未检测到}] (major=${cur_major:-unknown})，与项目要求的 JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR} (来源: ${TARGET_JAVA_SOURCE}) 不一致！" >&2
+                echo "    处置方案:" >&2
+                echo "    1. 安装 JDK ${TARGET_JAVA_MAJOR} 并设置 JAVA_HOME 或 JAVA${TARGET_JAVA_MAJOR}_HOME 环境变量；" >&2
+                echo "    2. 若项目实际目标版本不同，请在 .ai-guard/config.json 中配置 toolchain.java.version；" >&2
+                echo "    3. 如确需临时放行，请执行: agent-verify --allow-jdk-mismatch" >&2
+                exit 1
+            fi
+        fi
+    else
+        echo "==> [agent-verify] 检测到 Java 项目 (未在构建文件或配置中声明明确 JDK 版本)，沿用当前环境 JDK:"
+        echo "${cur_ver:-未检测到 java 命令}"
+        echo "    提示: 如需锁定项目 JDK 版本，可在 .ai-guard/config.json 中添加 \"toolchain\": {\"java\": {\"version\": \"1.8\"}}"
+    fi
+}
+
+_collect_java_modules_and_tests() {
+    local build_marker="$1"
+    for file in $CHANGED_FILES; do
+        dir=$(dirname "$file")
+        while [ "$dir" != "." ] && [ "$dir" != "/" ] && [ -n "$dir" ]; do
+            if [ -f "$dir/$build_marker" ] || [ -f "$dir/build.gradle.kts" ]; then
+                already_seen=0
+                for vm in "${VALID_MODULES[@]}"; do
+                    if [ "$vm" = "$dir" ]; then
+                        already_seen=1
+                        break
+                    fi
+                done
+                if [ $already_seen -eq 0 ]; then
+                    VALID_MODULES+=("$dir")
+                fi
+                break
+            fi
+            dir=$(dirname "$dir")
+        done
+    done
+
+    if [ -n "$CHANGED_FILES" ]; then
+        MATCHED_META=$(python3 -c '
 import os, sys
 
 changed = [line.strip() for line in sys.stdin if line.strip().endswith(".java")]
@@ -180,66 +370,395 @@ for f in changed:
 print(",".join(sorted(matched_classes)))
 print(",".join(sorted(matched_files)))
 ' "${VALID_MODULES[@]}" <<< "$CHANGED_FILES" 2>/dev/null)
-    TEST_CLASSES_CSV=$(echo "$MATCHED_META" | sed -n '1p')
-    TEST_FILES_CSV=$(echo "$MATCHED_META" | sed -n '2p')
-fi
+        TEST_CLASSES_CSV=$(printf '%s\n' "$MATCHED_META" | sed -n '1p')
+        TEST_FILES_CSV=$(printf '%s\n' "$MATCHED_META" | sed -n '2p')
+    fi
+}
 
-export ALLOW_FULL_MVN=1
-export ALLOW_FULL_TEST=1
+_collect_python_tests() {
+    PY_TEST_FILES=$(python3 -c '
+import os, sys
+changed = [ln.strip() for ln in sys.stdin if ln.strip().endswith(".py")]
+matched = set()
+for f in changed:
+    norm = f.replace("\\", "/").lstrip("./")
+    base = os.path.basename(norm)
+    if (base.startswith("test_") or base.endswith("_test.py")) and os.path.isfile(norm):
+        matched.add(norm)
+        continue
+    stem = os.path.splitext(base)[0]
+    for root in ("tests", "test"):
+        if not os.path.isdir(root):
+            continue
+        for dp, _dns, fns in os.walk(root):
+            for fn in fns:
+                if fn.endswith(".py") and (fn.startswith("test_") or fn.endswith("_test.py")):
+                    if stem and stem in fn:
+                        matched.add(os.path.relpath(os.path.join(dp, fn), ".").replace("\\", "/"))
+print(",".join(sorted(matched)))
+' <<< "$CHANGED_FILES" 2>/dev/null)
+    TEST_FILES_CSV="$PY_TEST_FILES"
+}
 
-MVN_STATUS=0
-RAN_TESTS=0
-if [ "$VERIFY_MODE" = "changed-tests" ]; then
-    if [ -n "$TEST_CLASSES_CSV" ]; then
+# 3. 优先执行项目自定义验证命令 (.ai-guard/config.json -> verify)
+if [ -n "$CUSTOM_VERIFY_TPL" ]; then
+    VERIFY_SOURCE="config"
+    if [ "$DETECTED_STACK" = "maven" ] || [ "$DETECTED_STACK" = "gradle" ] || [ -n "$TARGET_JAVA_MAJOR" ]; then
+        _setup_java_toolchain
+    fi
+    if [ "$DETECTED_STACK" = "maven" ]; then
+        _collect_java_modules_and_tests "pom.xml"
+    elif [ "$DETECTED_STACK" = "gradle" ]; then
+        _collect_java_modules_and_tests "build.gradle"
+    elif [ "$DETECTED_STACK" = "python" ]; then
+        _collect_python_tests
+    fi
+
+    MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+    RENDER_RESULT=$(python3 -c '
+import shlex, sys
+
+tpl = sys.argv[1]
+compile_tpl = sys.argv[2]
+mode = sys.argv[3]
+custom_key = sys.argv[4]
+modules_csv = sys.argv[5]
+test_classes_csv = sys.argv[6]
+test_files_csv = sys.argv[7]
+changed_lines = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+
+def _needs_empty_target(template: str) -> bool:
+    if "{test_classes_csv}" in template and not test_classes_csv:
+        return True
+    if ("{test_files}" in template or "{test_files_csv}" in template) and not test_files_csv:
+        return True
+    if "{modules_csv}" in template and not modules_csv:
+        return True
+    if ("{changed_files}" in template or "{changed_files_csv}" in template) and not changed_lines:
+        return True
+    return False
+
+selected_tpl = tpl
+selected_key = custom_key
+ran_tests = "1" if (mode != "compile" and custom_key != "compile") else "0"
+
+if _needs_empty_target(tpl):
+    if compile_tpl and not _needs_empty_target(compile_tpl):
+        selected_tpl = compile_tpl
+        selected_key = "compile"
+        ran_tests = "0"
+    else:
+        print("SKIP")
+        print("0")
+        print(selected_key)
+        sys.exit(0)
+
+mapping = {
+    "{changed_files}": " ".join(shlex.quote(f) for f in changed_lines),
+    "{changed_files_csv}": ",".join(changed_lines),
+    "{modules_csv}": modules_csv,
+    "{test_classes_csv}": test_classes_csv,
+    "{test_files}": " ".join(shlex.quote(f) for f in test_files_csv.split(",") if f),
+    "{test_files_csv}": test_files_csv,
+}
+cmd = selected_tpl
+for k, v in mapping.items():
+    cmd = cmd.replace(k, v)
+
+print(cmd)
+print(ran_tests)
+print(selected_key)
+' "$CUSTOM_VERIFY_TPL" "$CUSTOM_VERIFY_COMPILE_TPL" "$VERIFY_MODE" "$CUSTOM_VERIFY_KEY" "$MODULE_LIST" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" <<< "$CHANGED_FILES" 2>/dev/null)
+
+    RENDERED_CMD=$(printf '%s\n' "$RENDER_RESULT" | sed -n '1p')
+    CUSTOM_RAN_TESTS=$(printf '%s\n' "$RENDER_RESULT" | sed -n '2p')
+    EFFECTIVE_KEY=$(printf '%s\n' "$RENDER_RESULT" | sed -n '3p')
+
+    if [ "$RENDERED_CMD" = "SKIP" ] || [ -z "$RENDERED_CMD" ]; then
+        echo "==> [agent-verify] 自定义验证命令 (.ai-guard/config.json verify.${EFFECTIVE_KEY}) 未匹配到目标变动文件/测试，跳过执行。"
+        VERIFY_STATUS=0
+        RAN_TESTS=0
+    else
+        [ "$CUSTOM_RAN_TESTS" = "1" ] && RAN_TESTS=1
+        echo "==> [agent-verify] 执行项目自定义验证 (.ai-guard/config.json verify.${EFFECTIVE_KEY}): $RENDERED_CMD"
+        bash -c "$RENDERED_CMD"
+        VERIFY_STATUS=$?
+    fi
+
+# 4. 内置多语言自动探测适配器
+elif [ "$DETECTED_STACK" = "maven" ]; then
+    _setup_java_toolchain
+    _collect_java_modules_and_tests "pom.xml"
+
+    if [ "$VERIFY_MODE" = "changed-tests" ]; then
+        if [ -n "$TEST_CLASSES_CSV" ]; then
+            RAN_TESTS=1
+            if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+                MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+                echo "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
+                mvn test -pl "$MODULE_LIST" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+                VERIFY_STATUS=$?
+            else
+                echo "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
+                mvn test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+                VERIFY_STATUS=$?
+            fi
+        else
+            echo "==> [agent-verify] 未匹配到与改动类直接关联的 *Test.java，回退执行增量 test-compile..."
+            if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+                MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+                mvn test-compile -pl "$MODULE_LIST" -am -q
+                VERIFY_STATUS=$?
+            else
+                mvn test-compile -q
+                VERIFY_STATUS=$?
+            fi
+        fi
+    elif [ "$VERIFY_MODE" = "full" ]; then
         RAN_TESTS=1
-        if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+        if [ ${#VALID_MODULES[@]} -gt 0 ] && [ "$FULL_REPO_VERIFY" -ne 1 ]; then
             MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-            echo "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
-            mvn test -pl "$MODULE_LIST" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
-            MVN_STATUS=$?
+            echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行模块单元测试..."
+            mvn test -pl "$MODULE_LIST" -am -q
+            VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
-            mvn test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
-            MVN_STATUS=$?
+            echo "==> [agent-verify] 执行全量单元测试 (mvn test -q)..."
+            mvn test -q
+            VERIFY_STATUS=$?
         fi
     else
-        echo "==> [agent-verify] 未匹配到与改动类直接关联的 *Test.java，回退执行增量 test-compile..."
         if [ ${#VALID_MODULES[@]} -gt 0 ]; then
             MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+            echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行多模块增量测试编译检查..."
             mvn test-compile -pl "$MODULE_LIST" -am -q
-            MVN_STATUS=$?
+            VERIFY_STATUS=$?
         else
+            echo "==> [agent-verify] 执行全局快速测试编译检查 (静默模式)..."
             mvn test-compile -q
-            MVN_STATUS=$?
+            VERIFY_STATUS=$?
         fi
     fi
-elif [ "$VERIFY_MODE" = "full" ]; then
-    RAN_TESTS=1
-    if [ ${#VALID_MODULES[@]} -gt 0 ] && [ "$FULL_REPO_VERIFY" -ne 1 ]; then
-        MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-        echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行模块单元测试..."
-        mvn test -pl "$MODULE_LIST" -am -q
-        MVN_STATUS=$?
-    else
-        echo "==> [agent-verify] 执行全量单元测试 (mvn test -q)..."
-        mvn test -q
-        MVN_STATUS=$?
+
+elif [ "$DETECTED_STACK" = "gradle" ]; then
+    _setup_java_toolchain
+    _collect_java_modules_and_tests "build.gradle"
+
+    GRADLE_BIN="gradle"
+    if [ -x "./gradlew" ]; then
+        GRADLE_BIN="./gradlew"
     fi
-else
-    if [ ${#VALID_MODULES[@]} -gt 0 ]; then
-        MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-        echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行多模块增量测试编译检查..."
-        mvn test-compile -pl "$MODULE_LIST" -am -q
-        MVN_STATUS=$?
+
+    if [ "$VERIFY_MODE" = "changed-tests" ]; then
+        if [ -n "$TEST_CLASSES_CSV" ]; then
+            RAN_TESTS=1
+            GRADLE_TEST_ARGS=()
+            IFS=, read -r -a G_CLS_ARR <<< "$TEST_CLASSES_CSV"
+            for gcls in "${G_CLS_ARR[@]}"; do
+                [ -n "$gcls" ] && GRADLE_TEST_ARGS+=(--tests "*${gcls}")
+            done
+            echo "==> [agent-verify] Gradle 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
+            "$GRADLE_BIN" test "${GRADLE_TEST_ARGS[@]}" --quiet
+            VERIFY_STATUS=$?
+        else
+            echo "==> [agent-verify] 未匹配到关联 *Test.java，回退执行 Gradle testClasses..."
+            "$GRADLE_BIN" testClasses --quiet
+            VERIFY_STATUS=$?
+        fi
+    elif [ "$VERIFY_MODE" = "full" ]; then
+        RAN_TESTS=1
+        echo "==> [agent-verify] 执行 Gradle 全量单测 ($GRADLE_BIN test)..."
+        "$GRADLE_BIN" test --quiet
+        VERIFY_STATUS=$?
     else
-        echo "==> [agent-verify] 执行全局快速测试编译检查 (静默模式)..."
-        mvn test-compile -q
-        MVN_STATUS=$?
+        echo "==> [agent-verify] 执行 Gradle 测试编译检查 ($GRADLE_BIN testClasses)..."
+        "$GRADLE_BIN" testClasses --quiet
+        VERIFY_STATUS=$?
+    fi
+
+elif [ "$DETECTED_STACK" = "python" ]; then
+    echo "==> [agent-verify] 检测到 Python 项目 (mode=$VERIFY_MODE)..."
+    _collect_python_tests
+
+    if [ "$VERIFY_MODE" = "compile" ]; then
+        echo "==> [agent-verify] Python 语法快速检查 (py_compile)..."
+        python3 -c '
+import os, py_compile, sys
+targets = [ln.strip() for ln in sys.stdin if ln.strip().endswith(".py") and os.path.isfile(ln.strip())]
+if not targets:
+    for dp, dns, fns in os.walk("."):
+        dns[:] = [d for d in dns if d not in (".git", ".venv", "venv", "__pycache__", "node_modules", ".ruff_cache")]
+        for fn in fns:
+            if fn.endswith(".py"):
+                targets.append(os.path.join(dp, fn))
+for t in targets:
+    py_compile.compile(t, doraise=True)
+print(f"    已编译校验 {len(targets)} 个 Python 文件")
+' <<< "$CHANGED_FILES"
+        VERIFY_STATUS=$?
+    elif [ "$VERIFY_MODE" = "changed-tests" ] && [ -n "$PY_TEST_FILES" ]; then
+        RAN_TESTS=1
+        echo "==> [agent-verify] Python 分层单测: [$PY_TEST_FILES]..."
+        IFS=, read -r -a PY_ARR <<< "$PY_TEST_FILES"
+        if [ "$CONFIG_PY_RUNNER" = "uv" ] && command -v uv >/dev/null 2>&1; then
+            uv run pytest -q "${PY_ARR[@]}"
+            VERIFY_STATUS=$?
+        elif [ "$CONFIG_PY_RUNNER" != "unittest" ] && command -v pytest >/dev/null 2>&1; then
+            pytest -q "${PY_ARR[@]}"
+            VERIFY_STATUS=$?
+        else
+            python3 -m unittest "${PY_ARR[@]}"
+            VERIFY_STATUS=$?
+        fi
+    else
+        RAN_TESTS=1
+        if [ "$FULL_REPO_VERIFY" -eq 1 ] && [ -x "./tests/run-tests.sh" ]; then
+            echo "==> [agent-verify] 执行项目全量测试脚本 (./tests/run-tests.sh)..."
+            ./tests/run-tests.sh
+            VERIFY_STATUS=$?
+        elif [ "$CONFIG_PY_RUNNER" = "uv" ] && command -v uv >/dev/null 2>&1; then
+            echo "==> [agent-verify] 执行 uv run pytest..."
+            uv run pytest -q
+            VERIFY_STATUS=$?
+        elif [ "$CONFIG_PY_RUNNER" != "unittest" ] && command -v pytest >/dev/null 2>&1; then
+            echo "==> [agent-verify] 执行 pytest..."
+            pytest -q
+            VERIFY_STATUS=$?
+        elif [ -d "tests/unit" ]; then
+            echo "==> [agent-verify] 执行 python3 -m unittest discover -s tests/unit..."
+            python3 -m unittest discover -s tests/unit -p "test_*.py"
+            VERIFY_STATUS=$?
+        elif [ -d "tests" ]; then
+            echo "==> [agent-verify] 执行 python3 -m unittest discover -s tests..."
+            python3 -m unittest discover -s tests -p "test_*.py"
+            VERIFY_STATUS=$?
+        else
+            echo "==> [agent-verify] 未发现 Python 测试目录，执行语法检查..."
+            python3 -m compileall -q .
+            VERIFY_STATUS=$?
+        fi
+    fi
+
+elif [ "$DETECTED_STACK" = "node" ]; then
+    NODE_PM="${CONFIG_NODE_PM:-npm}"
+    if ! command -v "$NODE_PM" >/dev/null 2>&1; then
+        NODE_PM="npm"
+        if [ -f "pnpm-lock.yaml" ] && command -v pnpm >/dev/null 2>&1; then
+            NODE_PM="pnpm"
+        elif [ -f "yarn.lock" ] && command -v yarn >/dev/null 2>&1; then
+            NODE_PM="yarn"
+        elif [ -f "bun.lockb" -o -f "bun.lock" ] && command -v bun >/dev/null 2>&1; then
+            NODE_PM="bun"
+        fi
+    fi
+    echo "==> [agent-verify] 检测到 Node/TypeScript 项目 ($NODE_PM, mode=$VERIFY_MODE)..."
+    HAS_SCRIPT=$(python3 -c '
+import json
+try:
+    scripts = json.load(open("package.json", encoding="utf-8")).get("scripts") or {}
+    print(" ".join(k for k in ("typecheck", "build", "test") if k in scripts))
+except Exception:
+    print("")
+' 2>/dev/null)
+    if [ "$VERIFY_MODE" = "compile" ]; then
+        if echo " $HAS_SCRIPT " | grep -q " typecheck "; then
+            "$NODE_PM" run typecheck
+            VERIFY_STATUS=$?
+        elif echo " $HAS_SCRIPT " | grep -q " build "; then
+            "$NODE_PM" run build
+            VERIFY_STATUS=$?
+        else
+            echo "==> [agent-verify] package.json 未定义 typecheck/build 脚本，跳过编译验证。"
+            VERIFY_STATUS=0
+        fi
+    else
+        if echo " $HAS_SCRIPT " | grep -q " test "; then
+            RAN_TESTS=1
+            "$NODE_PM" test
+            VERIFY_STATUS=$?
+        else
+            echo "==> [agent-verify] package.json 未定义 test 脚本，跳过单测验证。"
+            VERIFY_STATUS=0
+        fi
+    fi
+
+elif [ "$DETECTED_STACK" = "go" ]; then
+    echo "==> [agent-verify] 检测到 Go 项目 (mode=$VERIFY_MODE)..."
+    if [ "$VERIFY_MODE" = "compile" ]; then
+        go build ./...
+        VERIFY_STATUS=$?
+    elif [ "$VERIFY_MODE" = "changed-tests" ] && [ -n "$CHANGED_FILES" ]; then
+        RAN_TESTS=1
+        GO_PKGS=$(python3 -c '
+import os, sys
+pkgs = set()
+for ln in sys.stdin:
+    f = ln.strip()
+    if f.endswith(".go") and os.path.isfile(f):
+        d = os.path.dirname(f)
+        pkgs.add("./" + d if d else ".")
+print(" ".join(sorted(pkgs)))
+' <<< "$CHANGED_FILES" 2>/dev/null)
+        if [ -n "$GO_PKGS" ]; then
+            go test $GO_PKGS
+            VERIFY_STATUS=$?
+        else
+            go test ./...
+            VERIFY_STATUS=$?
+        fi
+    else
+        RAN_TESTS=1
+        go test ./...
+        VERIFY_STATUS=$?
+    fi
+
+elif [ "$DETECTED_STACK" = "rust" ]; then
+    echo "==> [agent-verify] 检测到 Rust 项目 (mode=$VERIFY_MODE)..."
+    if [ "$VERIFY_MODE" = "compile" ]; then
+        cargo check
+        VERIFY_STATUS=$?
+    else
+        RAN_TESTS=1
+        cargo test
+        VERIFY_STATUS=$?
     fi
 fi
 
-if [ $MVN_STATUS -eq 0 ]; then
-    # 签发本地验证凭证 (.git/.java_guard_verified) 供 pre-push 门禁核验 (同时记录暂存树与工作区树哈希及已跑测试)
+# 5. 防删测试/降断言凑绿检查 (DIFF-001-TEST-REGRESSION)
+TEST_REGRESSION_FAILED=0
+if [ $VERIFY_STATUS -eq 0 ] && [ $ALLOW_TEST_REDUCTION -eq 0 ] && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
+    if [ -x "$GUARD_ROOT/bin/guard-review" ]; then
+        if [ -n "$SINCE_REF" ]; then
+            REG_OUT=$("$GUARD_ROOT/bin/guard-review" tests --dir . --base "$SINCE_REF" 2>/dev/null)
+        else
+            REG_OUT=$("$GUARD_ROOT/bin/guard-review" tests --dir . 2>/dev/null)
+        fi
+        REG_RC=$?
+        if [ $REG_RC -eq 1 ]; then
+            TEST_REGRESSION_FAILED=1
+            echo "❌ ==> [agent-verify] 检测到疑似删测试或弱化断言凑绿，拒绝签发验证凭证:" >&2
+            echo "$REG_OUT" >&2
+            VERIFY_STATUS=1
+        fi
+    fi
+fi
+
+# 6. 记录验证熔断计数器 (连续失败 >= breaker_max_fails 时输出止损提醒)
+BREAKER_PASSED=0
+[ $VERIFY_STATUS -eq 0 ] && BREAKER_PASSED=1
+BREAKER_MSG=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
+import sys
+from guard_lib.hygiene.verify_breaker import format_breaker_notice, record_verify_result
+passed = sys.argv[1] == "1"
+mode = sys.argv[2]
+files = [ln.strip() for ln in sys.stdin.read().splitlines() if ln.strip()]
+st = record_verify_result(".", passed=passed, mode=mode, files=files)
+if (not passed) and st.get("tripped"):
+    model_msg, _ = format_breaker_notice(st)
+    print(model_msg)
+' "$BREAKER_PASSED" "$VERIFY_MODE" <<< "$CHANGED_FILES" 2>/dev/null || true)
+
+if [ $VERIFY_STATUS -eq 0 ]; then
+    # 签发本地验证凭证 (.git/.ai_guard_verified) 供 pre-push 门禁核验 (同时记录暂存树与工作区树哈希及已跑测试)
     GIT_DIR=$(git rev-parse --git-dir 2>/dev/null)
     if [ -n "$GIT_DIR" ] && [ -d "$GIT_DIR" ]; then
         TREE_HASH=$(git write-tree 2>/dev/null)
@@ -262,20 +781,30 @@ receipt = {
     "worktree_tree": sys.argv[2],
     "head": sys.argv[3],
     "mode": sys.argv[4],
-    "modules": [m for m in sys.argv[5].split(",") if m],
-    "test_classes": [c for c in sys.argv[6].split(",") if c],
-    "executed_test_files": [f for f in sys.argv[7].split(",") if f],
-    "ran_tests": sys.argv[8] == "1",
+    "stack": sys.argv[5],
+    "verify_source": sys.argv[6],
+    "target_java_version": sys.argv[7] or None,
+    "modules": [m for m in sys.argv[8].split(",") if m],
+    "test_classes": [c for c in sys.argv[9].split(",") if c],
+    "executed_test_files": [f for f in sys.argv[10].split(",") if f],
+    "ran_tests": sys.argv[11] == "1",
     "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
 }
-with open(sys.argv[9], "w", encoding="utf-8") as fp:
+with open(sys.argv[12], "w", encoding="utf-8") as fp:
     json.dump(receipt, fp, ensure_ascii=False, indent=2)
-' "$TREE_HASH" "$WORKTREE_TREE" "$HEAD_SHA" "$VERIFY_MODE" "$MODULE_STR" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" "$RAN_TESTS" "$GIT_DIR/.java_guard_verified" 2>/dev/null || true
+' "$TREE_HASH" "$WORKTREE_TREE" "$HEAD_SHA" "$VERIFY_MODE" "$DETECTED_STACK" "$VERIFY_SOURCE" "$TARGET_JAVA_VERSION" "$MODULE_STR" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" "$RAN_TESTS" "$GIT_DIR/.ai_guard_verified" 2>/dev/null || true
     fi
 
-    echo "✅ ==> [agent-verify] 本地代码验证通过！(mode=$VERIFY_MODE)"
+    echo "✅ ==> [agent-verify] 本地代码验证通过！(stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)"
     exit 0
 else
-    echo "❌ ==> [agent-verify] 验证失败 (mode=$VERIFY_MODE)，请检查上方日志并纠错。"
-    exit $MVN_STATUS
+    if [ -n "$BREAKER_MSG" ]; then
+        echo "🛑 $BREAKER_MSG" >&2
+    fi
+    if [ $TEST_REGRESSION_FAILED -eq 1 ]; then
+        echo "❌ ==> [agent-verify] 因测试回退门禁未通过而终止 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)。" >&2
+    else
+        echo "❌ ==> [agent-verify] 验证失败 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)，请检查上方日志并纠错。"
+    fi
+    exit $VERIFY_STATUS
 fi

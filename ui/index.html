@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Java AI Local Guard · 本机研发治理驾驶舱</title>
+  <title>AI Local Guard · 本机研发治理驾驶舱</title>
   <link rel="stylesheet" href="./styles/tokens.css" />
   <link rel="stylesheet" href="./styles/app.css" />
 </head>
@@ -11,9 +11,9 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">JG</div>
+        <div class="brand-mark" aria-hidden="true">AG</div>
         <div class="brand-meta">
-          <div class="brand-title">Java AI Guard</div>
+          <div class="brand-title">AI Guard</div>
           <div class="brand-sub" id="app-version">v3.1 · Governance</div>
         </div>
       </div>
@@ -57,8 +57,9 @@
           <label class="control-field">
             <span class="control-label">规则包</span>
             <select id="filter-pack" class="control-select">
-              <option value="all">全部 (common + team)</option>
-              <option value="common">仅公共包 (common)</option>
+              <option value="all">全部 (core + java + team)</option>
+              <option value="core">全语言核心 (core)</option>
+              <option value="java">Java 语言包 (java)</option>
               <option value="team">仅团队包 (team)</option>
             </select>
           </label>

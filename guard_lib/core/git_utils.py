@@ -1,18 +1,19 @@
 # -*- coding: utf-8 -*-
-"""Git context, Java stack detection, and .guardignore path matching."""
+"""Git context, multi-language stack detection, and .guardignore path matching."""
 
 import fnmatch
 import os
 import re
 import subprocess
 import sys
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional, Set
 
 from guard_lib import BASE_DIR
 from guard_lib.core.safe_mode import fail_open
+from guard_lib.core.stack_detector import detect_repo_stack, parse_version_tuple  # noqa: F401
 
 GLOBAL_TOOL_DIRS: Set[str] = {
-    ".git", ".idea", ".vscode", "node_modules", ".gradle"
+    ".git", ".idea", ".vscode", "node_modules", ".gradle", ".env_backups"
 }
 
 ROOT_BUILD_DIRS: Set[str] = {
@@ -101,7 +102,7 @@ def extract_diff_added_lines(diff_text: str) -> Set[int]:
 
 
 def is_guard_fixture_path(path: str) -> bool:
-    """Return True if path points inside java-ai-guard's own tests/fixtures directory."""
+    """Return True if path points inside ai-guard's own tests/fixtures directory."""
     if not path:
         return False
     guard_fixtures_dir = os.path.abspath(os.path.join(BASE_DIR, "tests", "fixtures"))
@@ -219,111 +220,9 @@ def is_merge_commit(commit_ref: str = "HEAD", repo_path: Optional[str] = None) -
         return bool(fail_open("git_utils.is_merge_commit", exc, default=False))
 
 
-def parse_version_tuple(v_str: Optional[str]) -> Tuple[int, ...]:
-    """将版本号文本解析为可比较的整型元组 (如 '2.1.7' -> (2, 1, 7))"""
-    if not v_str:
-        return ()
-    parts = re.findall(r"\d+", v_str)
-    return tuple(int(p) for p in parts)
-
-
 def detect_repo_java_stack(repo_path: Optional[str] = None) -> Dict[str, Any]:
-    """
-    检测当前仓库的 Java 栈配置 (支持多模块向上查找 pom.xml，解析 JDK, Spring Boot, MP, Dubbo 版本)
-    """
-    info: Dict[str, Any] = {
-        "is_java_project": False,
-        "java_version": "1.8",
-        "java_major": 8,
-        "mybatis_plus_version": None,
-        "mp_tuple": (3, 2, 0),
-        "spring_boot_version": None,
-        "boot_major": 2,
-        "boot_minor": 1,
-        "dubbo_version": None,
-        "dubbo_tuple": (2, 7, 3),
-    }
-    target_dir = repo_path or os.getcwd()
-
-    pom_file = os.path.join(target_dir, "pom.xml")
-    if not os.path.isfile(pom_file):
-        curr = target_dir
-        for _ in range(4):
-            parent = os.path.dirname(curr)
-            if parent == curr:
-                break
-            cand = os.path.join(parent, "pom.xml")
-            if os.path.isfile(cand):
-                pom_file = cand
-                break
-            curr = parent
-
-    if not os.path.isfile(pom_file):
-        return info
-
-    info["is_java_project"] = True
-    try:
-        with open(pom_file, "r", encoding="utf-8", errors="ignore") as fp:
-            pom_content = fp.read()
-
-        m_jv = re.search(
-            r"<(?:java\.version|maven\.compiler\.source)>\s*([0-9\.]+)\s*<",
-            pom_content,
-        )
-        if m_jv:
-            jv_str = m_jv.group(1).strip()
-            info["java_version"] = jv_str
-            if jv_str.startswith("1."):
-                info["java_major"] = int(jv_str.split(".")[1])
-            else:
-                try:
-                    info["java_major"] = int(re.findall(r"\d+", jv_str)[0])
-                except (ValueError, IndexError) as exc:
-                    info["java_major"] = int(fail_open("git_utils.detect_java_major", exc, default=8))
-
-        m_mp = re.search(
-            r"<mybatis-plus(?:-boot-starter)?\.version>\s*([0-9\.]+)\s*<",
-            pom_content,
-        )
-        if not m_mp:
-            m_mp = re.search(
-                r"<artifactId>mybatis-plus(?:-boot-starter)?</artifactId>\s*<version>\s*([0-9\.]+)\s*<",
-                pom_content,
-            )
-        if m_mp:
-            mp_str = m_mp.group(1).strip()
-            info["mybatis_plus_version"] = mp_str
-            info["mp_tuple"] = parse_version_tuple(mp_str)
-
-        m_sb = re.search(r"<spring-boot\.version>\s*([0-9\.]+)\s*<", pom_content)
-        if not m_sb:
-            m_sb = re.search(
-                r"<artifactId>spring-boot-starter-parent</artifactId>\s*<version>\s*([0-9\.]+)\s*<",
-                pom_content,
-            )
-        if m_sb:
-            sb_str = m_sb.group(1).strip()
-            info["spring_boot_version"] = sb_str
-            sb_t = parse_version_tuple(sb_str)
-            if len(sb_t) >= 1:
-                info["boot_major"] = sb_t[0]
-            if len(sb_t) >= 2:
-                info["boot_minor"] = sb_t[1]
-
-        m_db = re.search(r"<dubbo\.version>\s*([0-9\.]+)\s*<", pom_content)
-        if not m_db:
-            m_db = re.search(
-                r"<artifactId>dubbo</artifactId>\s*<version>\s*([0-9\.]+)\s*<",
-                pom_content,
-            )
-        if m_db:
-            db_str = m_db.group(1).strip()
-            info["dubbo_version"] = db_str
-            info["dubbo_tuple"] = parse_version_tuple(db_str)
-    except OSError as exc:
-        fail_open("git_utils.detect_repo_java_stack", exc)
-
-    return info
+    """Compatibility wrapper around multi-language `detect_repo_stack()`."""
+    return detect_repo_stack(repo_path)
 
 
 def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
@@ -360,7 +259,7 @@ def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
             local_ignore = os.path.join(target_repo, ".guardignore")
             if os.path.isfile(local_ignore) and os.path.abspath(local_ignore) != os.path.abspath(global_ignore):
                 print(
-                    "[java-guard] ⚠️  [安全提示] 检测到未跟踪的仓库级 .guardignore 文件。为防范越权绕过，未提交至 Git 的规则不生效。",
+                    "[ai-guard] ⚠️  [安全提示] 检测到未跟踪的仓库级 .guardignore 文件。为防范越权绕过，未提交至 Git 的规则不生效。",
                     file=sys.stderr,
                 )
     except OSError as exc:
@@ -371,7 +270,7 @@ def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
         pat_clean = pat.strip()
         if pat_clean in {"*", "**", "*.*", "/*", "/**"}:
             print(
-                f"[java-guard] ⚠️  [安全拦截] .guardignore 中严禁使用 '{pat_clean}' 通配符全量排除仓库文件，该规则已被自动作废。",
+                f"[ai-guard] ⚠️  [安全拦截] .guardignore 中严禁使用 '{pat_clean}' 通配符全量排除仓库文件，该规则已被自动作废。",
                 file=sys.stderr,
             )
             continue

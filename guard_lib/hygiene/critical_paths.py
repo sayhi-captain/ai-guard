@@ -2,7 +2,7 @@
 """
 Critical Paths Guardrail (B1, B2, B3)
 -------------------------------------
-Loads `<repo>/.java-guard/critical-paths.json` (or `critical_paths` in `.java-guard/config.json`)
+Loads `<repo>/.ai-guard/critical-paths.json` (or `critical_paths` in `.ai-guard/config.json`)
 to protect high-risk business flows with:
 - B1: Just-in-time invariant context injection on PreToolUse edits
 - B2: Staged / Diff size limit (`max_changed_lines`), mixed-refactor warning, and Plan/Ack reminder
@@ -106,7 +106,7 @@ def format_critical_context_notice(
     """Format (model_message, user_markdown) injecting invariants before editing a critical file."""
     ids = ", ".join(str(m.get("id", "critical")) for m in matched)
     model_lines = [
-        f"[java-guard 核心链路保护提示 (B1)] 即将修改核心链路文件 `{rel_path}` (命中清单: {ids})，请严格遵守以下不变量:"
+        f"[ai-guard 核心链路保护提示 (B1)] 即将修改核心链路文件 `{rel_path}` (命中清单: {ids})，请严格遵守以下不变量:"
     ]
     user_lines = [
         f"> [!IMPORTANT] **核心链路保护触发**: `{rel_path}` (`{ids}`)",
@@ -276,7 +276,7 @@ def check_staged_critical_paths(repo_path: str) -> List[Violation]:
             message=f["message"],
             fix_suggestion=f["fix_suggestion"],
             severity="WARN",
-            pack="common",
+            pack="core",
             strict_upgrade=False,
         )
         for f in findings

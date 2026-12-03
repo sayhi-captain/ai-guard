@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Java AI Local Guard v3.1"""
+"""AI Local Guard v3.1"""
 
 import os
 

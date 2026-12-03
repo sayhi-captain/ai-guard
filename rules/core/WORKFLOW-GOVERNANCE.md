@@ -10,7 +10,9 @@
 
 ## 2. 方案交叉评审与并行 Worktree 解耦
 - **多模型交叉评审 (Cross-Review)**：先输出人能看懂的产品/技术方案，再通过 `guard-review packet --mode plan` 引入对抗式边界挑刺视角，达成共识后再编码。
-- **上下文隔离与独立 Review**：主会话保持干净用于拆解与验收；具体编码或独立 Review 使用子 Agent / 独立上下文执行，任务完成后必跑 `guard-review diff` 检查业务闭环、基建复用、多余 `fallback` 与凑数单测。
+- **上下文隔离与独立 Review**：主会话保持干净用于拆解与验收；具体编码或独立 Review 使用子 Agent / 独立上下文执行，任务完成后必跑 `guard-review diff --track-round` 检查业务闭环、基建复用、多余 `fallback` 与凑数单测；仓库级审查口径收口于精简 `REVIEW.md`（`guard-hygiene init-repo --with-review-md`）。
+- **Review 收敛防死循环**：同一分支审-修超过 3 轮未收敛时禁止原地打转，先重新评估方案或切 `guard-review packet --mode bug-triage`，后续复审使用 `--incremental` 仅审新增量 Diff，并按问题类别一次修完。
+- **团队认知按需同步**：面对不熟悉的模块，优先让 AI 针对目标切片生成最新模块说明（Explainer），而非靠逐行阅读低价值 Diff 拼凑全局认知。
 - **多任务并行用 Git Worktree**：并行开发多个特性时使用 `git worktree` 隔离工作区（全局 `hooks/` 已完整兼容 worktree）。
 
 ## 3. 同类踩坑 ≥ 2 次立刻沉淀

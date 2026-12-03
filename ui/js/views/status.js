@@ -73,20 +73,30 @@ function renderAgentCard(agent) {
 }
 
 function renderStackBadges(stack) {
-  if (!stack || !stack.is_java_project) {
-    return h("span", { className: "badge badge-muted", text: "非 Maven/Java" });
+  if (!stack) {
+    return h("span", { className: "badge badge-muted", text: "通用仓库" });
   }
-  const pills = [
-    h("span", { className: "badge badge-info", text: `JDK ${stack.java_version || "1.8"}` }),
-  ];
-  if (stack.spring_boot_version) {
-    pills.push(h("span", { className: "badge badge-pack-common", text: `Boot ${stack.spring_boot_version}` }));
+  const pills = [];
+  if (stack.is_java_project) {
+    pills.push(h("span", { className: "badge badge-info", text: stack.java_version ? `JDK ${stack.java_version}` : "Java" }));
+    if (stack.spring_boot_version) {
+      pills.push(h("span", { className: "badge badge-pack-common", text: `Boot ${stack.spring_boot_version}` }));
+    }
+    if (stack.dubbo_version) {
+      pills.push(h("span", { className: "badge badge-pack-common", text: `Dubbo ${stack.dubbo_version}` }));
+    }
+    if (stack.mybatis_plus_version) {
+      pills.push(h("span", { className: "badge badge-pack-team", text: `MP ${stack.mybatis_plus_version}` }));
+    }
   }
-  if (stack.dubbo_version) {
-    pills.push(h("span", { className: "badge badge-pack-common", text: `Dubbo ${stack.dubbo_version}` }));
+  for (const lang of stack.languages || []) {
+    if (lang === "java") {
+      continue;
+    }
+    pills.push(h("span", { className: "badge badge-pack-common", text: lang }));
   }
-  if (stack.mybatis_plus_version) {
-    pills.push(h("span", { className: "badge badge-pack-team", text: `MP ${stack.mybatis_plus_version}` }));
+  if (pills.length === 0) {
+    return h("span", { className: "badge badge-muted", text: "通用仓库" });
   }
   return h("div", { className: "pill-row" }, pills);
 }
@@ -116,8 +126,8 @@ export async function renderStatusView(root, ctx) {
       h("button", {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        text: "复制 CLI: java-guard doctor",
-        onClick: () => copyText("java-guard doctor", "诊断命令"),
+        text: "复制 CLI: ai-guard doctor",
+        onClick: () => copyText("ai-guard doctor", "诊断命令"),
       })
     )
   );

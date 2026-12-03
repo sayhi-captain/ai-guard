@@ -65,7 +65,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _handle_signal)
 
     print("======================================================================")
-    print(f"  🛡️  Java AI Local Guard Governance Console (v{VERSION})")
+    print(f"  🛡️  AI Local Guard Governance Console (v{VERSION})")
     print("======================================================================")
     print(f"  监听地址: http://127.0.0.1:{bound_port} (仅限本机回环访问)")
     print(f"  访问链接: {url}")

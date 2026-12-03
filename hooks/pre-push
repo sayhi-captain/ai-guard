@@ -2,13 +2,13 @@
 # ==============================================================================
 # Git 全局 Pre-push 守门员 (v3.1)
 # 1. 仅扫描当前分支第一父链上尚未被远端承载的非合并提交 (合并提交与合并冲突解决免扫合入分支历史代码)
-# 2. 联动 agent-verify 本地验证凭证门禁 (git config java-guard.verifyGate: warn|error|off)
+# 2. 联动 agent-verify 本地验证凭证门禁 (git config ai-guard.verifyGate: warn|error|off)
 # 3. 自动链式调用代码仓库自身的 hooks/pre-push (支持 Git worktrees)
 # ==============================================================================
 
 HOOK_NAME="pre-push"
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-GUARD_BIN="$HOOK_DIR/../bin/java-guard"
+GUARD_BIN="$HOOK_DIR/../bin/ai-guard"
 
 GIT_DIR="$(git rev-parse --git-dir 2>/dev/null)"
 GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
@@ -28,8 +28,8 @@ TARGET_LOCAL_SHA=""
 TARGET_REMOTE_REF=""
 
 if [ -n "$STDIN_INPUT" ] && [ -x "$GUARD_BIN" ]; then
-    WARN_GATE="$(git config --get java-guard.preCommitWarnGate 2>/dev/null)"
-    [ -z "$WARN_GATE" ] && WARN_GATE="${JAVA_GUARD_PRECOMMIT_WARN_GATE:-warn}"
+    WARN_GATE="$(git config --get ai-guard.preCommitWarnGate 2>/dev/null)"
+    [ -z "$WARN_GATE" ] && WARN_GATE="${AI_GUARD_PRECOMMIT_WARN_GATE:-warn}"
     COMMIT_GATE_FLAG="--fail-on-error"
     if [ "$WARN_GATE" = "error" ]; then
         COMMIT_GATE_FLAG="--strict"
@@ -65,7 +65,7 @@ ${C_FILES}"
             "$GUARD_BIN" --commit "$c" "$COMMIT_GATE_FLAG"
             RET=$?
             if [ $RET -ne 0 ]; then
-                echo "[java-guard] 🚫 [pre-push 阻断] 待推送提交 ($c) 包含违规红线代码，推送已中止！" >&2
+                echo "[ai-guard] 🚫 [pre-push 阻断] 待推送提交 ($c) 包含违规红线代码，推送已中止！" >&2
                 PUSH_FAILED=1
                 break 2
             fi
@@ -78,8 +78,8 @@ if [ $PUSH_FAILED -ne 0 ]; then
 fi
 
 # 2. 本地编译/测试验证凭证校验 (当仓库为 Maven Java 项目且包含 .java 提交时触发；纯 release 合并推送不误阻断)
-GATE_MODE="$(git config --get java-guard.verifyGate 2>/dev/null)"
-[ -z "$GATE_MODE" ] && GATE_MODE="${JAVA_GUARD_VERIFY_GATE:-warn}"
+GATE_MODE="$(git config --get ai-guard.verifyGate 2>/dev/null)"
+[ -z "$GATE_MODE" ] && GATE_MODE="${AI_GUARD_VERIFY_GATE:-warn}"
 
 IS_RELEASE_PUSH=0
 case "$TARGET_REMOTE_REF" in
@@ -90,11 +90,11 @@ esac
 
 if [ "$GATE_MODE" != "off" ] && [ -f "pom.xml" ] && [ $HAS_JAVA_CHANGES -eq 1 ] && [ -n "$TARGET_LOCAL_SHA" ]; then
     if [ $IS_RELEASE_PUSH -eq 1 ] && [ $HAS_LOCAL_NON_MERGE_JAVA -eq 0 ]; then
-        echo "[java-guard] ℹ️  [pre-push] 检测到 release 纯合并推送，跳过局部 verifyGate 凭证硬阻断。" >&2
+        echo "[ai-guard] ℹ️  [pre-push] 检测到 release 纯合并推送，跳过局部 verifyGate 凭证硬阻断。" >&2
     else
         RECEIPT_FILE=""
-        if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/.java_guard_verified" ]; then
-            RECEIPT_FILE="$GIT_DIR/.java_guard_verified"
+        if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/.ai_guard_verified" ]; then
+            RECEIPT_FILE="$GIT_DIR/.ai_guard_verified"
         fi
 
         PUSH_TREE="$(git rev-parse -q --verify "${TARGET_LOCAL_SHA}^{tree}" 2>/dev/null)"
@@ -120,23 +120,23 @@ except Exception:
 
         if [ "$VERIFIED_OK" != "1" ]; then
             if [ "$GATE_MODE" = "error" ]; then
-                echo "[java-guard] 🚫 [pre-push 验证门禁阻断] 待推送的 Java 代码尚未通过本地 agent-verify 验证！" >&2
+                echo "[ai-guard] 🚫 [pre-push 验证门禁阻断] 待推送的 Java 代码尚未通过本地 agent-verify 验证！" >&2
                 echo "    请先执行: agent-verify --changed-tests  (或 agent-verify) 后再推送。" >&2
-                echo "    若需降级为告警模式，可执行: git config java-guard.verifyGate warn" >&2
+                echo "    若需降级为告警模式，可执行: git config ai-guard.verifyGate warn" >&2
                 exit 1
             else
-                echo "[java-guard] ⚠️  [pre-push 验证提醒] 检测到推送包含 .java 改动，但尚未发现当前代码树的 agent-verify 本地验证凭证。" >&2
-                echo "    建议推送前先执行: agent-verify --changed-tests (如需强制拦截可配置: git config java-guard.verifyGate error)" >&2
+                echo "[ai-guard] ⚠️  [pre-push 验证提醒] 检测到推送包含 .java 改动，但尚未发现当前代码树的 agent-verify 本地验证凭证。" >&2
+                echo "    建议推送前先执行: agent-verify --changed-tests (如需强制拦截可配置: git config ai-guard.verifyGate error)" >&2
             fi
         fi
     fi
 fi
 
-# 2.2 核心链路清单测试凭证强核验 (B3: 改到 .java-guard/critical-paths.json 命中文件时校验已跑关联测试)
-if [ "$GATE_MODE" != "off" ] && [ -n "$PUSHED_FILES" ] && { [ -f ".java-guard/critical-paths.json" ] || [ -f ".java-guard/config.json" ]; }; then
+# 2.2 核心链路清单测试凭证强核验 (B3: 改到 .ai-guard/critical-paths.json 命中文件时校验已跑关联测试)
+if [ "$GATE_MODE" != "off" ] && [ -n "$PUSHED_FILES" ] && { [ -f ".ai-guard/critical-paths.json" ] || [ -f ".ai-guard/config.json" ]; }; then
     CP_RECEIPT=""
-    if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/.java_guard_verified" ]; then
-        CP_RECEIPT="$GIT_DIR/.java_guard_verified"
+    if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/.ai_guard_verified" ]; then
+        CP_RECEIPT="$GIT_DIR/.ai_guard_verified"
     fi
     CP_CHECK_OUT=$(python3 -c '
 import json, os, sys
@@ -161,25 +161,25 @@ if not ok:
 ' "$HOOK_DIR/.." "$CP_RECEIPT" <<< "$PUSHED_FILES" 2>/dev/null)
     if [ $? -ne 0 ]; then
         if [ "$GATE_MODE" = "error" ]; then
-            echo "[java-guard] 🚫 [pre-push 核心链路门禁阻断] 改动命中核心链路清单，但未执行清单要求的关联测试：" >&2
+            echo "[ai-guard] 🚫 [pre-push 核心链路门禁阻断] 改动命中核心链路清单，但未执行清单要求的关联测试：" >&2
             echo "$CP_CHECK_OUT" | sed 's/^/    - /' >&2
             echo "    请先运行匹配测试 (如 agent-verify --changed-tests 或 agent-verify --full-verify) 后再推送。" >&2
             exit 1
         else
-            echo "[java-guard] ⚠️  [pre-push 核心链路提醒] 改动命中核心链路清单，建议补跑关联测试：" >&2
+            echo "[ai-guard] ⚠️  [pre-push 核心链路提醒] 改动命中核心链路清单，建议补跑关联测试：" >&2
             echo "$CP_CHECK_OUT" | sed 's/^/    - /' >&2
         fi
     fi
 fi
 
-# 2.5 若仓库存在 .java-guard-release.json 且推送 release 分支或版本标签，联动 guard-release 硬检查
+# 2.5 若仓库存在 .ai-guard-release.json 且推送 release 分支或版本标签，联动 guard-release 硬检查
 RELEASE_BIN="$HOOK_DIR/../bin/guard-release"
-if [ -f ".java-guard-release.json" ] && [ -x "$RELEASE_BIN" ]; then
+if [ -f ".ai-guard-release.json" ] && [ -x "$RELEASE_BIN" ]; then
     case "$TARGET_REMOTE_REF" in
         refs/tags/v*|refs/heads/release/*|refs/heads/release-*)
             "$RELEASE_BIN" check --dir . >&2
             if [ $? -ne 0 ]; then
-                echo "[java-guard] 🚫 [pre-push 发版门禁阻断] guard-release check 未通过，已中止推送！" >&2
+                echo "[ai-guard] 🚫 [pre-push 发版门禁阻断] guard-release check 未通过，已中止推送！" >&2
                 exit 1
             fi
             ;;

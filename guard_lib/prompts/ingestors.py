@@ -254,7 +254,7 @@ def _build_record(
 
 
 def _default_antigravity_roots() -> List[str]:
-    env_roots = os.environ.get("JAVA_GUARD_AGY_ROOTS", "").strip()
+    env_roots = os.environ.get("AI_GUARD_AGY_ROOTS", "").strip()
     if env_roots:
         return [os.path.abspath(os.path.expanduser(p)) for p in env_roots.split(os.pathsep) if p.strip()]
     home = os.path.expanduser("~")
@@ -408,7 +408,7 @@ def parse_antigravity_transcript(
 
 
 def _default_codex_root() -> str:
-    env_root = os.environ.get("JAVA_GUARD_CODEX_ROOT", "").strip()
+    env_root = os.environ.get("AI_GUARD_CODEX_ROOT", "").strip()
     if env_root:
         return os.path.abspath(os.path.expanduser(env_root))
     return os.path.join(os.path.expanduser("~"), ".codex")

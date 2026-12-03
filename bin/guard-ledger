@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+guard-ledger (v3.1)
+-------------------
+Unified CLI for stateful workspace ledgers:
+  - `branch`: register/close/list/check branch intent, parent & base SHA (LSN-008)
+  - `freeze`: add/thaw/list frozen paths (black-box tests / shipped migrations / generated code)
+  - `proc`:   register/check/clean local dev/test service processes against stale code
+  - `breaker`: inspect or reset the `agent-verify` consecutive-failure circuit breaker
+"""
+
+import argparse
+import json
+import os
+import sys
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib import VERSION
+from guard_lib.hygiene.branch_ledger import (
+    check_branch_baseline,
+    close_branch,
+    close_merged_branches,
+    handle_post_checkout_hook,
+    list_branches,
+    register_branch,
+)
+from guard_lib.hygiene.frozen_paths import add_frozen, list_frozen, thaw_frozen
+from guard_lib.hygiene.process_ledger import (
+    check_processes,
+    clean_processes,
+    register_process,
+    unregister_process,
+)
+from guard_lib.hygiene.verify_breaker import get_breaker_status, reset_breaker
+
+
+def _cmd_branch(args: argparse.Namespace) -> int:
+    repo = os.path.abspath(args.dir)
+    if args.action == "register":
+        entry = register_branch(
+            repo,
+            branch=args.branch or None,
+            parent=args.parent or "",
+            base_sha=args.base_sha or "",
+            intent=args.intent or "",
+        )
+        if not entry:
+            print("❌ 当前目录不是 Git 仓库或处于 detached HEAD，无法登记分支。", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(entry, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"✅ 已登记分支 `{entry['branch']}` (母分支: `{entry['parent'] or '-'}`, "
+                f"base: `{entry['base_sha'][:8] or '-'}`, 意图: {entry['intent'] or '-'})"
+            )
+        return 0
+
+    if args.action == "close":
+        entry = close_branch(repo, branch=args.branch or None, merged_into=args.merged_into or "")
+        if not entry:
+            print("❌ 无法销账：非 Git 仓库或分支名为空。", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(entry, indent=2, ensure_ascii=False))
+        else:
+            print(f"✅ 已销账分支 `{entry['branch']}` (merged_into: `{entry.get('merged_into') or '-'}`)")
+        return 0
+
+    if args.action == "list":
+        data = list_branches(repo, include_closed=args.all)
+        if args.json:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+            return 0
+        print(f"# 📋 分支台账 (`{data['repo_path']}`, 当前: `{data['current_branch'] or '-'}`)")
+        if not data["entries"]:
+            print("- (暂无登记分支)")
+        for e in data["entries"]:
+            stale_mark = " [⚠️ Git分支已删]" if e.get("stale_entry") else ""
+            print(
+                f"- `{e['branch']}` [{e.get('status')}] parent=`{e.get('parent') or '-'}` "
+                f"base=`{(e.get('base_sha') or '')[:8] or '-'}` intent={e.get('intent') or '-'}{stale_mark}"
+            )
+        if data["untracked_local_branches"]:
+            print(f"- 未登记本地分支 ({len(data['untracked_local_branches'])}): {', '.join(data['untracked_local_branches'])}")
+        return 0
+
+    if args.action == "check":
+        res = check_branch_baseline(repo, branch=args.branch or None)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            icon = "✅" if res.get("ok") else ("❌" if res.get("status") == "FAIL" else "⚠️")
+            print(f"{icon} [{res.get('status')}] {res.get('detail')}")
+        return 0 if res.get("ok") else 1
+
+    if args.action == "hook-checkout":
+        handle_post_checkout_hook(repo, args.prev_head or "", args.new_head or "", args.flag or "0")
+        return 0
+
+    if args.action == "hook-merge":
+        close_merged_branches(repo)
+        return 0
+
+    return 2
+
+
+def _cmd_freeze(args: argparse.Namespace) -> int:
+    repo = os.path.abspath(args.dir)
+    if args.action == "add":
+        add_frozen(repo, args.id, args.paths, args.reason or "已冻结", include_new=args.include_new)
+        print(f"🔒 已冻结 `{args.id}`: {', '.join(args.paths)} (原因: {args.reason or '已冻结'})")
+        return 0
+
+    if args.action == "thaw":
+        ok = thaw_frozen(repo, args.id)
+        if ok:
+            print(f"🔓 已解冻 `{args.id}`。")
+            return 0
+        print(f"⚠️ 未在动态冻结清单 `.ai-guard/frozen.json` 中找到 `{args.id}`（若在 config.json 中定义请手动编辑）。", file=sys.stderr)
+        return 1
+
+    if args.action == "list":
+        items = list_frozen(repo)
+        if args.json:
+            print(json.dumps(items, indent=2, ensure_ascii=False))
+            return 0
+        if not items:
+            print("- (当前未配置冻结路径)")
+            return 0
+        for item in items:
+            mode = "含新建" if item.get("include_new") else "仅已追踪文件"
+            print(f"- `{item.get('id', 'frozen')}` ({mode}): {', '.join(item.get('paths') or [])} — {item.get('reason') or '-'}")
+        return 0
+
+    return 2
+
+
+def _cmd_proc(args: argparse.Namespace) -> int:
+    repo = os.path.abspath(args.dir)
+    if args.action == "register":
+        entry = register_process(repo, args.id, args.pid, port=args.port, command=args.cmd or "")
+        if args.json:
+            print(json.dumps(entry, indent=2, ensure_ascii=False))
+        else:
+            print(f"✅ 已登记进程 `{entry['id']}` (PID={entry['pid']}, port={entry['port']}, HEAD={entry['head_sha'][:8] or '-'})")
+        return 0
+
+    if args.action == "unregister":
+        ok = unregister_process(repo, args.id)
+        print(f"✅ 已移除进程登记 `{args.id}`" if ok else f"⚠️ 未找到进程登记 `{args.id}`")
+        return 0 if ok else 1
+
+    if args.action == "check":
+        report = check_processes(repo)
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            if not report["processes"]:
+                print("✅ 当前无登记的本地测试进程。")
+            for p in report["processes"]:
+                if not p["alive"]:
+                    state = "💀 DEAD"
+                elif p["stale"]:
+                    state = f"⚠️ STALE ({'; '.join(p['stale_reasons'])})"
+                else:
+                    state = "✅ FRESH"
+                print(f"- `{p['id']}` PID={p['pid']} port={p['port']} -> {state}")
+        return 0 if report["ok"] else 1
+
+    if args.action == "clean":
+        res = clean_processes(repo, kill_stale=args.kill_stale)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(
+                f"🧹 已清理死亡记录 {len(res['removed_dead'])} 条"
+                + (f"，终止陈旧进程 {len(res['killed_stale'])} 个" if args.kill_stale else "")
+                + "。"
+            )
+        return 0
+
+    return 2
+
+
+def _cmd_breaker(args: argparse.Namespace) -> int:
+    repo = os.path.abspath(args.dir)
+    if args.action == "status":
+        st = get_breaker_status(repo)
+        if args.json:
+            print(json.dumps(st, indent=2, ensure_ascii=False))
+        else:
+            state = "🛑 TRIPPED (已熔断)" if st["tripped"] else "✅ OK"
+            print(
+                f"{state} branch=`{st['branch']}` fails={st['consecutive_fails']}/{st['threshold']} "
+                f"last_mode=`{st['last_mode'] or '-'}`"
+            )
+        return 1 if st["tripped"] else 0
+
+    if args.action == "reset":
+        st = reset_breaker(repo)
+        if args.json:
+            print(json.dumps(st, indent=2, ensure_ascii=False))
+        else:
+            print(f"✅ 已重置分支 `{st['branch']}` 的验证熔断计数器。")
+        return 0
+
+    return 2
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=f"guard-ledger v{VERSION} - 分支/冻结/进程/熔断台账管理")
+    top = parser.add_subparsers(dest="domain", required=True)
+
+    # branch
+    p_br = top.add_parser("branch", help="Git 分支意图与基线台账 (LSN-008)")
+    br_sub = p_br.add_subparsers(dest="action", required=True)
+
+    p_br_reg = br_sub.add_parser("register", help="登记当前或指定分支的意图、母分支与基线 SHA")
+    p_br_reg.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_br_reg.add_argument("--branch", type=str, default="", help="指定分支名 (默认当前分支)")
+    p_br_reg.add_argument("--parent", type=str, default="", help="母分支名 (如 tcsprod/sigprod/main)")
+    p_br_reg.add_argument("--base-sha", type=str, default="", help="基线 Commit SHA")
+    p_br_reg.add_argument("--intent", type=str, default="", help="分支开发意图 / TAPD 编号")
+    p_br_reg.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_br_cls = br_sub.add_parser("close", help="合并完成后销账指定分支")
+    p_br_cls.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_br_cls.add_argument("--branch", type=str, default="", help="指定分支名 (默认当前分支)")
+    p_br_cls.add_argument("--merged-into", type=str, default="", help="合入的目标分支")
+    p_br_cls.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_br_ls = br_sub.add_parser("list", help="列出活跃分支台账与未登记本地分支")
+    p_br_ls.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_br_ls.add_argument("--all", action="store_true", help="包含已销账分支")
+    p_br_ls.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_br_chk = br_sub.add_parser("check", help="核验当前分支的台账登记与母分支基线")
+    p_br_chk.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_br_chk.add_argument("--branch", type=str, default="", help="指定分支名")
+    p_br_chk.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_br_hc = br_sub.add_parser("hook-checkout", help="供 post-checkout hook 内部调用")
+    p_br_hc.add_argument("--dir", type=str, default=".")
+    p_br_hc.add_argument("prev_head", nargs="?", default="")
+    p_br_hc.add_argument("new_head", nargs="?", default="")
+    p_br_hc.add_argument("flag", nargs="?", default="0")
+
+    p_br_hm = br_sub.add_parser("hook-merge", help="供 post-merge hook 内部调用")
+    p_br_hm.add_argument("--dir", type=str, default=".")
+
+    # freeze
+    p_fr = top.add_parser("freeze", help="冻结路径管理 (冻结黑盒测试 / 已上线迁移脚本 / 生成代码)")
+    fr_sub = p_fr.add_subparsers(dest="action", required=True)
+
+    p_fr_add = fr_sub.add_parser("add", help="新增或更新冻结条目")
+    p_fr_add.add_argument("id", help="冻结条目 ID (如 acceptance-tests)")
+    p_fr_add.add_argument("paths", nargs="+", help="冻结文件或 Glob 路径")
+    p_fr_add.add_argument("--reason", type=str, default="已冻结", help="冻结原因")
+    p_fr_add.add_argument("--include-new", action="store_true", help="同时禁止在该匹配路径下新建文件")
+    p_fr_add.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+
+    p_fr_thaw = fr_sub.add_parser("thaw", help="解冻指定动态条目 (仅开发者终端可执行)")
+    p_fr_thaw.add_argument("id", help="冻结条目 ID")
+    p_fr_thaw.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+
+    p_fr_ls = fr_sub.add_parser("list", help="列出当前生效的全部冻结路径")
+    p_fr_ls.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_fr_ls.add_argument("--json", action="store_true", help="JSON 输出")
+
+    # proc
+    p_pr = top.add_parser("proc", help="本地测试服务进程台账 (防测老进程与僵尸清理)")
+    pr_sub = p_pr.add_subparsers(dest="action", required=True)
+
+    p_pr_reg = pr_sub.add_parser("register", help="登记本地启动的测试服务进程")
+    p_pr_reg.add_argument("id", help="服务标识 (如 order-svc-8080)")
+    p_pr_reg.add_argument("--pid", type=int, required=True, help="进程 PID")
+    p_pr_reg.add_argument("--port", type=int, default=0, help="监听端口 (可选)")
+    p_pr_reg.add_argument("--cmd", type=str, default="", help="启动命令描述")
+    p_pr_reg.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_pr_reg.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_pr_unreg = pr_sub.add_parser("unregister", help="手动移除进程登记")
+    p_pr_unreg.add_argument("id", help="服务标识")
+    p_pr_unreg.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+
+    p_pr_chk = pr_sub.add_parser("check", help="校验已登记进程是否存活、端口监听及代码是否陈旧")
+    p_pr_chk.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_pr_chk.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_pr_cln = pr_sub.add_parser("clean", help="清理死亡进程记录 (可选 --kill-stale 终止陈旧进程)")
+    p_pr_cln.add_argument("--kill-stale", action="store_true", help="向陈旧活跃进程发送 SIGTERM")
+    p_pr_cln.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_pr_cln.add_argument("--json", action="store_true", help="JSON 输出")
+
+    # breaker
+    p_bk = top.add_parser("breaker", help="验证熔断计数器 (连续失败 >= 阈值触发止损)")
+    bk_sub = p_bk.add_subparsers(dest="action", required=True)
+
+    p_bk_st = bk_sub.add_parser("status", help="查看当前分支验证熔断状态")
+    p_bk_st.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_bk_st.add_argument("--json", action="store_true", help="JSON 输出")
+
+    p_bk_rs = bk_sub.add_parser("reset", help="重置当前分支的验证熔断计数器")
+    p_bk_rs.add_argument("--dir", type=str, default=".", help="目标仓库路径")
+    p_bk_rs.add_argument("--json", action="store_true", help="JSON 输出")
+
+    args = parser.parse_args()
+    handlers = {
+        "branch": _cmd_branch,
+        "freeze": _cmd_freeze,
+        "proc": _cmd_proc,
+        "breaker": _cmd_breaker,
+    }
+    sys.exit(handlers[args.domain](args))
+
+
+if __name__ == "__main__":
+    main()

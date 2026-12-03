@@ -39,6 +39,8 @@ from guard_lib.hygiene.design_signals import (
     extract_added_line_numbers,
     signals_to_violations,
 )
+from guard_lib.hygiene.frozen_paths import check_frozen_file_write, check_frozen_shell_write
+from guard_lib.hygiene.verify_breaker import format_breaker_notice, get_breaker_status
 from guard_lib.packs import parse_pack_selection
 
 _PENDING_TTL_SECONDS = 600
@@ -77,7 +79,7 @@ def _resolve_target_path(raw_path: str, effective_cwd: str) -> str:
 
 def _pending_file_path(conversation_id: str) -> str:
     safe_id = re.sub(r"[^a-zA-Z0-9._-]+", "_", conversation_id).strip("_") or "default"
-    return os.path.join(tempfile.gettempdir(), f"java-guard-agy-pending-{safe_id[:64]}.json")
+    return os.path.join(tempfile.gettempdir(), f"ai-guard-agy-pending-{safe_id[:64]}.json")
 
 
 def _write_pending_alert(
@@ -208,12 +210,12 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
 
     # 4. Self-tampering guard (config-guard)
     hooks_dir = os.path.join(BASE_DIR, "hooks").replace("\\", "/")
-    if (hooks_dir in cmd or "java-ai-guard/hooks" in cmd) and re.search(
+    if (hooks_dir in cmd or "ai-guard/hooks" in cmd) and re.search(
         r"\b(?:rm|mv|chmod\s+-x|truncate|tee)\b|>\s*", cmd
     ):
         if not _is_in_guard_repo(effective_cwd):
             return (
-                "【防自篡改拦截】严禁从业务仓库会话修改或删除 java-ai-guard 守护脚本。",
+                "【防自篡改拦截】严禁从业务仓库会话修改或删除 ai-guard 守护脚本。",
                 "如需调整规则，请在独立治理会话中审慎修改并运行 tests/run-tests.sh。",
             )
 
@@ -293,6 +295,26 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
         except OSError as exc:
             fail_open("agent_hook.check_branch_merge", exc)
 
+    # 8. Prevent AI from self-authorizing test reduction or thawing frozen paths
+    if re.search(r"(?:^|\s)--allow-test-reduction(?:\s|$)", stripped_quotes):
+        return (
+            "【防删测试凑绿拦截】禁止 AI 自主携带 --allow-test-reduction 跳过测试回退门禁。",
+            "请恢复被删除的 @Test 或断言；确属合理测试重构请先向开发者说明，由开发者本人在终端确认执行。",
+        )
+    if re.search(r"\bguard-ledger\s+freeze\s+thaw\b", stripped_quotes):
+        return (
+            "【冻结路径防解冻拦截】禁止 AI 自主解冻已冻结路径 (guard-ledger freeze thaw)。",
+            "如验收口径确需变更，请由开发者确认并在终端手动解冻。",
+        )
+
+    # 9. Block shell commands that overwrite/remove frozen paths (e.g. frozen tests / shipped migrations)
+    try:
+        frozen_hit = check_frozen_shell_write(cmd, effective_cwd)
+        if frozen_hit:
+            return frozen_hit
+    except Exception as exc:
+        fail_open("agent_hook.check_frozen_shell_write", exc)
+
     return None
 
 
@@ -322,7 +344,7 @@ def _check_file_write(
                         "请仅填写具体路径或后缀规则。",
                     )
 
-    # 2. Prevent external repo sessions from tampering with java-ai-guard hooks/bin
+    # 2. Prevent external repo sessions from tampering with ai-guard hooks/bin
     in_guard_repo = _is_in_guard_repo(effective_cwd)
     protected_dirs = [
         os.path.abspath(os.path.join(BASE_DIR, "hooks")),
@@ -335,6 +357,22 @@ def _check_file_write(
                     f"【防自篡改拦截】禁止在外部业务仓库中篡改全局护栏文件 ({file_path})。",
                     "请返回修复业务代码本身。",
                 )
+
+    # 3. Prevent AI from tampering with dynamic freeze list directly
+    norm_target = abs_target.replace("\\", "/")
+    if norm_target.endswith("/.ai-guard/frozen.json"):
+        return (
+            f"【冻结路径防篡改拦截】禁止直接修改冻结清单文件 ({file_path})。",
+            "如需调整冻结范围，请由开发者通过 `guard-ledger freeze` 命令管理。",
+        )
+
+    # 4. Enforce repository frozen_paths (frozen acceptance tests / shipped migrations / generated files)
+    try:
+        frozen_hit = check_frozen_file_write(file_path, effective_cwd)
+        if frozen_hit:
+            return frozen_hit
+    except Exception as exc:
+        fail_open("agent_hook.check_frozen_file_write", exc)
 
     return None
 
@@ -431,7 +469,7 @@ def _handle_pre_tool_use(
         or "run" in tool_name
         or not tool_name
     ):
-        if re.search(r"(?:^|[\s;|&])JAVA_GUARD_CONFIRM_WARN\s*=\s*1\b", _strip_quoted(cmd)):
+        if re.search(r"(?:^|[\s;|&])AI_GUARD_CONFIRM_WARN\s*=\s*1\b", _strip_quoted(cmd)):
             confirm_warn_requested = True
 
     if confirm_warn_requested:
@@ -441,7 +479,7 @@ def _handle_pre_tool_use(
                 client=client,
                 event="pre-tool-use",
                 decision="ask" if client == "antigravity" else "deny",
-                reason="JAVA_GUARD_CONFIRM_WARN=1 放行 WARN 需人工确认",
+                reason="AI_GUARD_CONFIRM_WARN=1 放行 WARN 需人工确认",
                 target=cmd or "",
                 severity="WARN",
                 repo_path=effective_cwd,
@@ -452,18 +490,18 @@ def _handle_pre_tool_use(
                 json.dumps(
                     {
                         "decision": "force_ask",
-                        "reason": "[java-guard 人工确认门禁] AI 请求携带 JAVA_GUARD_CONFIRM_WARN=1 放行 WARN 告警提交（ERROR 红线仍硬阻断）。请确认你已审阅全部 WARN 明细后再点击允许。",
+                        "reason": "[ai-guard 人工确认门禁] AI 请求携带 AI_GUARD_CONFIRM_WARN=1 放行 WARN 告警提交（ERROR 红线仍硬阻断）。请确认你已审阅全部 WARN 明细后再点击允许。",
                     },
                     ensure_ascii=False,
                 )
             )
             return 0
         print(
-            f"\n{COLOR_RED}{COLOR_BOLD}🚫 [guard-agent-hook PreToolUse 拦截]{COLOR_RESET} 禁止 AI 自主携带 JAVA_GUARD_CONFIRM_WARN=1 放行 WARN 提交。",
+            f"\n{COLOR_RED}{COLOR_BOLD}🚫 [guard-agent-hook PreToolUse 拦截]{COLOR_RESET} 禁止 AI 自主携带 AI_GUARD_CONFIRM_WARN=1 放行 WARN 提交。",
             file=sys.stderr,
         )
         print(
-            f"{COLOR_YELLOW}💡 建议动作:{COLOR_RESET} 请先向开发者完整展示所有 WARN 告警明细，由开发者人工确认后在终端执行 `JAVA_GUARD_CONFIRM_WARN=1 git commit ...` 或授权行级 `// guard:ignore`。\n",
+            f"{COLOR_YELLOW}💡 建议动作:{COLOR_RESET} 请先向开发者完整展示所有 WARN 告警明细，由开发者人工确认后在终端执行 `AI_GUARD_CONFIRM_WARN=1 git commit ...` 或授权行级 `// guard:ignore`。\n",
             file=sys.stderr,
         )
         return 2
@@ -500,7 +538,7 @@ def _handle_pre_tool_use(
                 json.dumps(
                     {
                         "decision": "deny",
-                        "reason": f"[java-guard PreToolUse 拦截] {reason} 建议动作: {suggestion}",
+                        "reason": f"[ai-guard PreToolUse 拦截] {reason} 建议动作: {suggestion}",
                     },
                     ensure_ascii=False,
                 )
@@ -616,7 +654,7 @@ def _handle_post_tool_use(
     client: str,
     payload: Dict[str, Any],
     file_arg: Optional[str],
-    enabled_packs: Set[str],
+    enabled_packs: Optional[Set[str]],
     no_audit: bool = False,
 ) -> int:
     start_t = time.monotonic()
@@ -637,11 +675,11 @@ def _handle_post_tool_use(
                     banner = "> [!CAUTION]" if (was_blocked or has_err) else "> [!WARNING]"
                     status_label = "已阻断提交/推送" if was_blocked else "已触发记录"
                     user_lines = [
-                        f"{banner} **java-guard Git 门禁报告 ({status_label} · {len(recent)} 条)**",
+                        f"{banner} **ai-guard Git 门禁报告 ({status_label} · {len(recent)} 条)**",
                         "",
                     ]
                     model_lines = [
-                        f"[java-guard Git 门禁报告] 刚才的 Git 操作 ({status_label}) 触发以下 {len(recent)} 条规则，必须在回复中如实向用户展示并说明处理方式（严禁静默吞掉或未经确认擅自放行）:"
+                        f"[ai-guard Git 门禁报告] 刚才的 Git 操作 ({status_label}) 触发以下 {len(recent)} 条规则，必须在回复中如实向用户展示并说明处理方式（严禁静默吞掉或未经确认擅自放行）:"
                     ]
                     for r in recent[:8]:
                         loc = f"`{r.get('file_path', '-')}:{r.get('line_no', '')}`"
@@ -649,6 +687,23 @@ def _handle_post_tool_use(
                         user_lines.append(item_txt)
                         model_lines.append(item_txt)
                     _write_pending_alert(conv_id, "\n".join(model_lines), "\n".join(user_lines))
+                print("{}")
+            return 0
+
+        if re.search(r"\bagent-verify\b", _strip_quoted(cmd)):
+            try:
+                breaker = get_breaker_status(effective_cwd)
+                if breaker.get("tripped"):
+                    model_msg, user_md = format_breaker_notice(breaker)
+                    if client == "antigravity":
+                        conv_id = str(payload.get("conversationId", "") or "")
+                        if conv_id:
+                            _write_pending_alert(conv_id, model_msg, user_md)
+                    else:
+                        print(f"\n{COLOR_RED}{COLOR_BOLD}{model_msg}{COLOR_RESET}\n", file=sys.stderr)
+            except Exception as exc:
+                fail_open("agent_hook.post_verify_breaker", exc)
+            if client == "antigravity":
                 print("{}")
             return 0
 
@@ -671,6 +726,8 @@ def _handle_post_tool_use(
     ext = os.path.splitext(basename)[1]
     repo_ctx = get_git_context(os.path.dirname(abs_file))
     repo_root = repo_ctx["repo_path"]
+    if enabled_packs is None:
+        enabled_packs = parse_pack_selection(None, repo_path=repo_root)
     supported_exts, supported_names = get_supported_targets(enabled_packs, repo_path=repo_root)
     if ext not in supported_exts and basename not in supported_names:
         if client == "antigravity":
@@ -751,10 +808,10 @@ def _handle_post_tool_use(
         if conv_id and (errors or warns):
             banner = "> [!CAUTION]" if errors else "> [!WARNING]"
             model_lines = [
-                f"[java-guard PostToolUse {'红线告警' if errors else '规范与测试质量告警'}] 刚修改的文件 `{abs_file}` 存在 {len(errors)} 处 ERROR、{len(warns)} 处 WARN，请优先就地修复（ERROR 红线将阻断提交，WARN 仅告警提示不阻断）:"
+                f"[ai-guard PostToolUse {'红线告警' if errors else '规范与测试质量告警'}] 刚修改的文件 `{abs_file}` 存在 {len(errors)} 处 ERROR、{len(warns)} 处 WARN，请优先就地修复（ERROR 红线将阻断提交，WARN 仅告警提示不阻断）:"
             ]
             user_lines = [
-                f"{banner} **java-guard 编辑期检测**: `{os.path.basename(abs_file)}` 命中 {len(errors)} 处 ERROR、{len(warns)} 处 WARN",
+                f"{banner} **ai-guard 编辑期检测**: `{os.path.basename(abs_file)}` 命中 {len(errors)} 处 ERROR、{len(warns)} 处 WARN",
                 "",
             ]
             for v in (errors + warns)[:8]:
@@ -839,11 +896,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--no-audit", action="store_true", help="不写入 agent_hooks 审计日志")
     args = parser.parse_args(argv)
 
-    try:
-        enabled_packs = parse_pack_selection(args.packs)
-    except ValueError as e:
-        print(f"[guard-agent-hook] {e}", file=sys.stderr)
-        return 2
+    explicit_packs: Optional[Set[str]] = None
+    if args.packs is not None or os.environ.get("AI_GUARD_PACKS", "").strip():
+        try:
+            explicit_packs = parse_pack_selection(args.packs)
+        except ValueError as e:
+            print(f"[guard-agent-hook] {e}", file=sys.stderr)
+            return 2
 
     payload: Dict[str, Any] = {}
     if args.command is None and args.file is None and not sys.stdin.isatty():
@@ -863,7 +922,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _handle_pre_invocation(payload)
         if args.event == "pre-tool-use":
             return _handle_pre_tool_use(client, payload, args.command, args.file, no_audit=args.no_audit)
-        return _handle_post_tool_use(client, payload, args.file, enabled_packs, no_audit=args.no_audit)
+        return _handle_post_tool_use(client, payload, args.file, explicit_packs, no_audit=args.no_audit)
     except Exception as exc:
         fail_open("agent_hook.main_safe_mode", exc, audit=True)
         print(f"[guard-agent-hook safe-mode] {exc}", file=sys.stderr)

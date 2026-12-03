@@ -17,7 +17,8 @@ if BASE_DIR not in sys.path:
 
 from guard_lib import VERSION
 from guard_lib.core.cli_io import write_or_print
-from guard_lib.hygiene.review_helper import analyze_diff, render_review_packet
+from guard_lib.hygiene.review_helper import analyze_diff, detect_regressions_for_mode, render_review_packet
+from guard_lib.hygiene.review_state import reset_review_state
 from guard_lib.packs import parse_pack_selection
 
 
@@ -35,21 +36,56 @@ def _format_diff_markdown(analysis: dict) -> str:
     stale_docs = analysis.get("stale_doc_refs", [])
     doc_impacts = analysis.get("doc_impacts", [])
     cp_findings = analysis.get("critical_path_findings", [])
+    regressions = analysis.get("test_regressions", [])
     impact_callers = analysis.get("impact_callers", [])
     receipt = analysis.get("verify_receipt", {})
     changed = analysis.get("changed_files", [])
 
     errors = [v for v in violations if v.get("severity") == "ERROR"]
     warns = [v for v in violations if v.get("severity") != "ERROR"]
+    classified = analysis.get("classified_findings") or {}
+    counts = classified.get("counts") or {"important": len(errors), "nit": len(warns), "pre_existing": 0}
+    grouped_rules = classified.get("grouped_by_rule") or []
+    convergence = analysis.get("convergence") or {}
+    policy = analysis.get("review_policy") or {}
 
     lines = [
-        f"# 🔍 Java AI Local Guard Diff Review 报告 (v{VERSION})",
+        f"# 🔍 AI Local Guard Diff Review 报告 (v{VERSION})",
         "",
         f"- **目标仓库**: `{analysis['repo_path']}` (范围: `{analysis.get('mode', 'worktree')}`)",
-        f"- **变更文件**: {len(changed)} 个 | **红线 ERROR**: {len(errors)} 处 | **规范 WARN**: {len(warns)} 处 | **架构/热路径信号**: {len(design_signals)} 处 | **重复工具疑似**: {len(dups)} 处 | **文档影响/过期**: {len(doc_impacts) + len(stale_docs)} 处 | **核心链路提醒**: {len(cp_findings)} 处",
+        f"- **分层摘要**: `Important: {counts.get('important', 0)} | Nit: {counts.get('nit', 0)} | Pre-existing: {counts.get('pre_existing', 0)}`",
+        f"- **变更文件**: {len(changed)} 个 | **红线 ERROR**: {len(errors)} 处 | **规范 WARN**: {len(warns)} 处 | **架构/热路径信号**: {len(design_signals)} 处 | **重复工具疑似**: {len(dups)} 处 | **文档影响/过期**: {len(doc_impacts) + len(stale_docs)} 处 | **核心链路提醒**: {len(cp_findings)} 处 | **测试回退**: {len(regressions)} 处 | **审查轨道**: `{analysis.get('profile', 'full')}`",
         f"- **本地验证凭证**: {'✅ 匹配最新代码树' if receipt.get('matches_head') else '⚠️ 尚未校验或未匹配最新树'}",
-        "",
     ]
+    if policy.get("found"):
+        over_hint = f" (⚠️ {policy['lines']} 行 > {policy['max_lines']} 行上限)" if policy.get("over_limit") else ""
+        lines.append(f"- **仓库审查契约**: `{policy['path']}` ({policy['lines']} 行){over_hint}")
+    if convergence.get("round"):
+        rno = convergence["round"]
+        rmax = convergence.get("max_rounds", 3)
+        rep = len(convergence.get("repeated_fingerprints") or [])
+        lines.append(
+            f"- **Review 收敛轮次**: 第 `{rno}/{rmax}` 轮"
+            + (" (✅ 本轮收敛)" if convergence.get("converged") else "")
+            + (f" | 跨轮重复: `{rep}` 处" if rep else "")
+        )
+    lines.append("")
+
+    if convergence.get("limit_reached"):
+        lines.append(
+            f"> [!CAUTION] **Review 收敛上限已触达（第 {convergence['round']}/{convergence.get('max_rounds', 3)} 轮）**："
+            "请停止审-修死循环，重新评估实现方案或运行 `guard-review packet --mode bug-triage`，后续复审建议使用 `--incremental`。"
+        )
+        lines.append("")
+
+    if grouped_rules:
+        lines.append("## 0. 同类问题聚合提示（按类一次性修复）")
+        for grp in grouped_rules[:10]:
+            f_list = ", ".join(f"`{f}`" for f in grp["files"][:5])
+            lines.append(
+                f"- `[{grp['tier']}]` `{grp['rule_id']}` 共 **{grp['count']}** 处（{f_list}）"
+            )
+        lines.append("")
 
     if violations:
         lines.append("## 1. 静态规则与红线命中")
@@ -57,6 +93,12 @@ def _format_diff_markdown(analysis: dict) -> str:
             lines.append(
                 f"- `[{v['severity']}]` `{v['rule_id']}` `{v['file_path']}:{v['line_no']}` — {v['message']}"
             )
+        lines.append("")
+
+    if regressions:
+        lines.append("## 1a. 测试回退告警 (疑似删测试/弱化断言凑绿)")
+        for tr in regressions:
+            lines.append(f"- 🧪 `[{tr['rule_id']}]` `{tr['file_path']}` — {tr['message']}")
         lines.append("")
 
     if cp_findings:
@@ -99,8 +141,8 @@ def _format_diff_markdown(analysis: dict) -> str:
             )
         lines.append("")
 
-    if not violations and not design_signals and not dups and not stale_docs and not doc_impacts and not cp_findings:
-        lines.append("✅ 当前 Diff 审查未发现红线违规、架构/热路径信号、重复工具或文档漂移问题。")
+    if not any((violations, design_signals, dups, stale_docs, doc_impacts, cp_findings, regressions)):
+        lines.append("✅ No Important Issues Found — 当前 Diff 审查未发现红线违规、架构/热路径信号、重复工具或文档漂移问题。")
 
     return "\n".join(lines)
 
@@ -109,25 +151,56 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=f"guard-review v{VERSION} - 独立 Diff 审查与跨模型评审工具")
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
-    for name in ("diff", "packet"):
+    for name in ("diff", "packet", "tests"):
         sp = sub.add_parser(name)
         sp.add_argument("--dir", type=str, default=".", help="目标仓库路径 (默认当前目录)")
         sp.add_argument("--staged", action="store_true", help="检查 Git 暂存区 Diff")
         sp.add_argument("--base", type=str, default="", help="对比基准分支/提交 (如 main / HEAD~1)")
         sp.add_argument("--commit", type=str, default="", help="检查指定 Commit")
         sp.add_argument("--packs", type=str, default=None, help="启用的规则包 (common,team)")
+        if name == "tests":
+            sp.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+            sp.add_argument("--allow-test-reduction", action="store_true", help="开发者确认合理重构后放行 (仅提示不阻断，AI 会话中会被 Hook 拦截)")
+        elif name in ("diff", "packet"):
+            sp.add_argument(
+                "--profile",
+                choices=["full", "light", "auto"],
+                default="full",
+                help="审查轨道: full 全量 | light 跳过全仓重复/设计/文档/调用方扫描 | auto 小改动自动走 light (命中核心链路强制 full)",
+            )
+            sp.add_argument(
+                "--incremental",
+                action="store_true",
+                help="增量复审模式: 若本分支已有上轮审查基线，仅审查相对上轮的新增量 Diff",
+            )
+            sp.add_argument(
+                "--track-round",
+                action="store_true",
+                help="记录本轮 Review 收敛状态 (轮次/重复命中/cycles-to-pass 审计日志)",
+            )
         if name == "diff":
             sp.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
             sp.add_argument("--strict", action="store_true", help="若存在 ERROR 或 strict_upgrade WARN 则返回非 0 退出码")
         else:
             sp.add_argument(
                 "--mode",
-                choices=["code", "plan", "bug-triage", "characterize"],
+                choices=["code", "plan", "bug-triage", "characterize", "pr-summary"],
                 default="code",
-                help="生成审查包类型: code | plan | bug-triage | characterize",
+                help="生成审查包类型: code | plan | bug-triage | characterize | pr-summary",
+            )
+            sp.add_argument(
+                "--tier",
+                choices=["auto", "quick", "standard", "deep"],
+                default="auto",
+                help="审查深度分级 (auto 根据风险/核心链路自动判定 | quick | standard | deep)",
             )
             sp.add_argument("--issue", type=str, default="", help="方案摘要或疑难 Bug 现象描述")
             sp.add_argument("--out", type=str, default="", help="输出到指定文件路径")
+
+    sp_reset = sub.add_parser("reset", help="重置当前分支的 Review 收敛轮次状态")
+    sp_reset.add_argument("--dir", type=str, default=".", help="目标仓库路径 (默认当前目录)")
+    sp_reset.add_argument("--branch", type=str, default="", help="指定分支名 (默认当前分支)")
+    sp_reset.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
 
     args = parser.parse_args()
     target_dir = os.path.abspath(args.dir)
@@ -135,11 +208,32 @@ def main() -> None:
         print(f"Error: Directory not found: {target_dir}", file=sys.stderr)
         sys.exit(1)
 
+    if args.subcommand == "reset":
+        res = reset_review_state(target_dir, branch=args.branch or None)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"✅ 已重置分支 `{res['branch']}` 的 Review 收敛轮次状态。")
+        sys.exit(0)
+
     try:
         enabled_packs = parse_pack_selection(args.packs)
     except ValueError as e:
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(2)
+
+    if args.subcommand == "tests":
+        findings = detect_regressions_for_mode(
+            target_dir, args.commit or None, args.base or None, args.staged
+        )
+        if args.json:
+            print(json.dumps(findings, indent=2, ensure_ascii=False))
+        elif findings:
+            for tr in findings:
+                print(f"[{tr['rule_id']}] {tr['file_path']} — {tr['message']}")
+        else:
+            print("✅ 未检测到测试删除或断言弱化。")
+        sys.exit(1 if findings and not args.allow_test_reduction else 0)
 
     if args.subcommand == "diff":
         analysis = analyze_diff(
@@ -148,6 +242,9 @@ def main() -> None:
             base_ref=args.base or None,
             commit_ref=args.commit or None,
             enabled_packs=enabled_packs,
+            profile=args.profile,
+            incremental=args.incremental,
+            track_round=args.track_round,
         )
         if args.json:
             print(json.dumps(analysis, indent=2, ensure_ascii=False))
@@ -163,25 +260,29 @@ def main() -> None:
                 for v in analysis.get("violations", [])
                 if v.get("severity") == "ERROR" or v.get("strict_upgrade", True)
             ]
-            if blocking:
+            if blocking or analysis.get("test_regressions"):
                 sys.exit(1)
         sys.exit(0)
 
     # packet mode
     analysis = None
-    if args.mode == "code":
+    if args.mode in ("code", "pr-summary"):
         analysis = analyze_diff(
             target_dir,
             staged=args.staged,
             base_ref=args.base or None,
             commit_ref=args.commit or None,
             enabled_packs=enabled_packs,
+            profile=args.profile,
+            incremental=args.incremental,
+            track_round=args.track_round,
         )
     packet_text = render_review_packet(
         mode=args.mode,
         repo_path=target_dir,
         diff_analysis=analysis,
         issue=args.issue,
+        tier=args.tier,
     )
     _write_or_print(packet_text, args.out)
 

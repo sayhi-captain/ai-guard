@@ -67,7 +67,7 @@ def main() -> None:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print("======================================================================")
-            print(f"  🚦 Java AI Local Guard 发版硬门禁检查 (v{VERSION})")
+            print(f"  🚦 AI Local Guard 发版硬门禁检查 (v{VERSION})")
             print("======================================================================")
             print(f"  目标目录: {res['repo_path']} (版本: {res.get('target_version') or '-'})")
             for c in res["checks"]:

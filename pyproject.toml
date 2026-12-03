@@ -1,7 +1,7 @@
 [project]
-name = "java-ai-guard"
+name = "ai-guard"
 version = "3.1.0"
-description = "Local AI Agent governance & Java 8 legacy guardrail suite (zero runtime dependencies)"
+description = "Multi-language local AI Agent governance & quality guardrail suite (zero runtime dependencies)"
 requires-python = ">=3.7"
 dependencies = []
 

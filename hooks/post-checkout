@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# post-checkout 转发垫片 (防止全局 core.hooksPath 遮蔽本地仓库自身 hooks，支持 Git LFS 与 worktrees)
+# post-checkout 转发垫片 + 分支台账自动登记 (防止全局 core.hooksPath 遮蔽本地仓库自身 hooks，支持 Git LFS 与 worktrees)
 # ==============================================================================
 HOOK_NAME="$(basename "$0")"
+HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LEDGER_BIN="$HOOK_DIR/../bin/guard-ledger"
+
+# 自动登记新切换的分支意图/母分支/基线 SHA (仅分支切换 $3=1 时触发，静默失败不阻塞 checkout)
+if [ "${AI_GUARD_NO_LEDGER:-0}" != "1" ] && [ "${3:-0}" = "1" ] && [ -x "$LEDGER_BIN" ]; then
+    "$LEDGER_BIN" branch hook-checkout "${1:-}" "${2:-}" "${3:-0}" >/dev/null 2>&1 || true
+fi
+
 GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"
 [ -z "$GIT_COMMON_DIR" ] && GIT_COMMON_DIR="$(git rev-parse --git-dir 2>/dev/null)"
 if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/$HOOK_NAME" ]; then

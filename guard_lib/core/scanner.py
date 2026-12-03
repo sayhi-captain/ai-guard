@@ -24,7 +24,7 @@ from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.tokenizer import is_logger_or_exception_context, mask_comments
 
 BASE_SUPPORTED_EXTENSIONS: Set[str] = {
-    ".java", ".xml", ".json", ".sh", ".bash", ".sql", ".ts", ".tsx", ".js", ".yml", ".yaml"
+    ".java", ".xml", ".json", ".sh", ".bash", ".sql", ".ts", ".tsx", ".js", ".py", ".go", ".rs", ".yml", ".yaml", ".properties", ".toml"
 }
 
 
@@ -101,7 +101,7 @@ def _check_suppression(
         if rule_id in suppressions.get(line_num, {}):
             if is_commit_mode and rule_id in unsuppressible_rules:
                 print(
-                    f"{COLOR_RED}[java-guard 红线阻断]{COLOR_RESET} 规则 [{rule_id}] 属于绝对安全红线，严禁新增 guard:ignore 绕过！",
+                    f"{COLOR_RED}[ai-guard 红线阻断]{COLOR_RESET} 规则 [{rule_id}] 属于绝对安全红线，严禁新增 guard:ignore 绕过！",
                     file=sys.stderr,
                 )
                 return False
@@ -130,7 +130,7 @@ def scan_text(
 
     suppressions, suppress_warnings = extract_line_suppressions(lines)
     for warn_msg in suppress_warnings:
-        print(f"{COLOR_YELLOW}[java-guard 抑制拦截]{COLOR_RESET} {file_path}: {warn_msg}", file=sys.stderr)
+        print(f"{COLOR_YELLOW}[ai-guard 抑制拦截]{COLOR_RESET} {file_path}: {warn_msg}", file=sys.stderr)
 
     masked_content = mask_comments(file_path, content)
     masked_lines = masked_content.splitlines()
@@ -141,12 +141,12 @@ def scan_text(
 
     for rule in active_rules:
         rule_id = rule["id"]
-        pack_name = rule.get("pack", "common")
+        pack_name = rule.get("pack", "core")
         strict_upgrade = rule.get("strict_upgrade", True)
 
         applies_when = rule.get("applies_when")
         if callable(applies_when):
-            if stack.get("is_java_project") and not applies_when(stack):
+            if stack and not applies_when(stack):
                 continue
 
         if not _matches_file_rule(file_path, basename, rule):
@@ -188,6 +188,8 @@ def scan_text(
 
         # 2. Compiled regex patterns
         for cp in rule.get("compiled_patterns", []):
+            if callable(cp.applies_when) and stack and not cp.applies_when(stack):
+                continue
             if cp.is_multiline:
                 for m in cp.regex.finditer(masked_content):
                     start_pos = m.start()
@@ -291,7 +293,7 @@ def scan_file(
             repo_path=repo_path,
         )
     except Exception as e:
-        print(f"[java-guard] Error reading {file_path}: {e}", file=sys.stderr)
+        print(f"[ai-guard] Error reading {file_path}: {e}", file=sys.stderr)
         return []
 
 
@@ -351,12 +353,12 @@ def scan_git_staged(
         )
     except subprocess.CalledProcessError as e:
         print(
-            f"[java-guard] Error executing git diff: {e.stderr.decode('utf-8', errors='replace')}",
+            f"[ai-guard] Error executing git diff: {e.stderr.decode('utf-8', errors='replace')}",
             file=sys.stderr,
         )
         sys.exit(1)
     except Exception as e:
-        print(f"[java-guard] Git staged scan fatal error: {e}", file=sys.stderr)
+        print(f"[ai-guard] Git staged scan fatal error: {e}", file=sys.stderr)
         sys.exit(1)
 
     raw_files = res.stdout.split(b"\0")
@@ -393,12 +395,12 @@ def scan_git_staged(
             )
             violations.extend(v_list)
         except Exception as e:
-            print(f"[java-guard] Error scanning staged file '{f}': {e}", file=sys.stderr)
+            print(f"[ai-guard] Error scanning staged file '{f}': {e}", file=sys.stderr)
             has_scan_error = True
 
     if has_scan_error:
         print(
-            "[java-guard] 🚫 暂存区扫描在一个或多个文件上发生内部错误，为防范安全逃逸已阻断提交 (Fail-Closed)！",
+            "[ai-guard] 🚫 暂存区扫描在一个或多个文件上发生内部错误，为防范安全逃逸已阻断提交 (Fail-Closed)！",
             file=sys.stderr,
         )
         sys.exit(1)
@@ -479,10 +481,10 @@ def scan_git_commit(
                 violations.extend(v_list)
             except Exception as e:
                 fail_open(f"scanner.scan_git_commit:{f}", e)
-                print(f"[java-guard] Error scanning committed file '{f}': {e}", file=sys.stderr)
+                print(f"[ai-guard] Error scanning committed file '{f}': {e}", file=sys.stderr)
     except Exception as e:
         fail_open(f"scanner.scan_git_commit:{commit_ref}", e)
-        print(f"[java-guard] Error scanning commit {commit_ref}: {e}", file=sys.stderr)
+        print(f"[ai-guard] Error scanning commit {commit_ref}: {e}", file=sys.stderr)
 
     return violations
 
@@ -562,7 +564,7 @@ def scan_git_diff_range(
             )
         except Exception as exc:
             fail_open(f"scanner.scan_git_diff_range:{f}", exc)
-            print(f"[java-guard] Error scanning CI diff file '{f}': {exc}", file=sys.stderr)
+            print(f"[ai-guard] Error scanning CI diff file '{f}': {exc}", file=sys.stderr)
 
     return violations, changed_files
 
@@ -635,5 +637,5 @@ def scan_directory(
                     )
                 except Exception as e:
                     fail_open(f"scanner.scan_directory:{full_path}", e)
-                    print(f"[java-guard] Error reading {full_path}: {e}", file=sys.stderr)
+                    print(f"[ai-guard] Error reading {full_path}: {e}", file=sys.stderr)
     return all_violations

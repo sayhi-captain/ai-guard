@@ -11,7 +11,7 @@ import { renderAuditView } from "./views/audit.js";
 import { renderRulesView } from "./views/rules.js";
 import { renderStatusView } from "./views/status.js";
 
-const THEME_STORAGE_KEY = "java_guard_ui_theme";
+const THEME_STORAGE_KEY = "ai_guard_ui_theme";
 
 const state = {
   route: "status",

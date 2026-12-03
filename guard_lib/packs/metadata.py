@@ -109,188 +109,188 @@ RULE_METADATA: Dict[str, Dict[str, str]] = {
         "owner": "team-core",
         "created_at": "2025-10-01",
     },
-    # Common Java 8 legacy rules
+    # Java language stack rules
     "LEGACY-001-SYNTAX": {
         "incident_code": "",
         "summary": "`var`, `List/Set/Map.of`, `.toList()`, `.isBlank()`, `record`, `\"\"\"`, Java 9+ API",
         "doc_fix": "降级为 Java 8 兼容语法与 `StringUtils.isBlank`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-002-JAKARTA": {
         "incident_code": "",
         "summary": "`import jakarta.*`, `<groupId>jakarta.*`",
         "doc_fix": "替换为 `javax.*`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-003-JUNIT5": {
         "incident_code": "",
         "summary": "`org.junit.jupiter.*`, `org.powermock.*`, `junit-jupiter`",
         "doc_fix": "纯 JUnit 4 + Mockito 2",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-004-DUBBO": {
         "incident_code": "",
         "summary": "`@DubboReference`, `@DubboService`",
         "doc_fix": "Dubbo 2.7.3 原生 `@Reference` / `@Service`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-005-SQL-INJECTION": {
         "incident_code": "",
         "summary": "MyBatis XML statement `${var}`（放行 `${ew.*}` 与 `<sql>`）",
         "doc_fix": "使用 `#{var}`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-006-MP-SAFETY": {
         "incident_code": "",
         "summary": "MyBatis-Plus `apply()` / `last()` 字符串 `+` 拼接",
         "doc_fix": "占位符传参或标准 QueryWrapper",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-007-REDIS": {
         "incident_code": "",
         "summary": "Redis `keys(\"*\")` 模糊匹配",
         "doc_fix": "精确 Key 或 `SCAN`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-008-DATEFORMAT": {
         "incident_code": "",
         "summary": "`static SimpleDateFormat`",
         "doc_fix": "`DateTimeFormatter` 或 `ThreadLocal`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-009-TEST-RUNNER": {
         "incident_code": "",
         "summary": "`@ExtendWith(SpringExtension.class)`",
         "doc_fix": "`@RunWith(SpringRunner.class)`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-010-DYNAMIC-PROPERTY": {
         "incident_code": "",
         "summary": "`@DynamicPropertySource`",
         "doc_fix": "`ApplicationContextInitializer` + `TestPropertyValues`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-011-MP-INTERCEPTOR": {
         "incident_code": "",
         "summary": "`MybatisPlusInterceptor`, `PaginationInnerInterceptor`",
         "doc_fix": "`PaginationInterceptor`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-012-DUBBO-ALIBABA-MIX": {
         "incident_code": "",
         "summary": "`import com.alibaba.dubbo.*`",
         "doc_fix": "`org.apache.dubbo.*`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-014-SELECT-STAR": {
         "incident_code": "",
         "summary": "`SELECT * FROM`",
         "doc_fix": "显式指定查询列名",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-015-TX-ISOLATION": {
         "incident_code": "",
         "summary": "`@Transactional(isolation = ...)`",
         "doc_fix": "全场景严禁设置隔离级别（不可抑制）",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-015-TX-ROLLBACK": {
         "incident_code": "",
         "summary": "滥用 `readOnly=true`、`propagation=`、缺 `rollbackFor`",
         "doc_fix": "精简事务，必须加写事务时显式 `rollbackFor = Exception.class`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-016-REDIS-TTL": {
         "incident_code": "",
         "summary": "`opsForValue().set(k, v)` / `jedis.set(k, v)` 缺 TTL",
         "doc_fix": "显式设置过期时间",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-017-DUBBO-TIMEOUT": {
         "incident_code": "",
         "summary": "`@Reference` 缺少 `timeout` / `retries`",
         "doc_fix": "显式声明超时与重试次数",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-018-APOLLO-CONFIG": {
         "incident_code": "",
         "summary": "构造器/方法形参 `@Value` 注入（`@Bean` 除外）",
         "doc_fix": "改用成员变量字段 `@Value`",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
     "LEGACY-019-PUBSUB-OVERENGINEER": {
         "incident_code": "",
         "summary": "低频配置引入 `RedisMessageListenerContainer` / Redis `MessageListener`",
         "doc_fix": "本地缓存短 TTL (1~5 分钟) 自然失效",
-        "owner": "common",
+        "owner": "java",
         "created_at": "2025-10-01",
     },
-    # Common AI hygiene rules
+    # Core AI hygiene rules
     "AI-HYGIENE-001-TRIVIAL-TEST": {
         "incident_code": "",
         "summary": "无断言、恒等断言、POJO Getter/Setter/DTO、纯 Mock 自证、单类超量薄弱单测",
         "doc_fix": "仅覆盖核心业务逻辑方法，清理机械铺量与无意义单测（核心算法高断言密度测试类免误报）",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2025-11-01",
     },
     "AI-HYGIENE-002-REDUNDANT-FALLBACK": {
         "incident_code": "",
         "summary": "空 `catch` 块及单文件 `>= 3` 处 `fallback` 堆积",
         "doc_fix": "清理废弃旧分支，禁止空 `catch`",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2025-11-01",
     },
     "AI-HYGIENE-003-HARDCODE-ENV": {
         "incident_code": "",
         "summary": "Java/TS/JS 业务代码中硬编码内网 IP 或环境域名 URL",
         "doc_fix": "收口至 Apollo 或环境配置",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2025-11-01",
     },
     "AI-HYGIENE-004-NEW-DEPENDENCY": {
         "incident_code": "",
         "summary": "`pom.xml` / `package.json` 新增依赖（不随 `--strict` 阻断）",
         "doc_fix": "核查是否可复用既有基建与开源协议",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2025-11-01",
     },
     "AI-HYGIENE-004-COPYLEFT-LICENSE": {
         "incident_code": "",
         "summary": "显式 `GPL`/`AGPL`/`LGPL` 协议标识",
         "doc_fix": "优先选用 MIT / Apache-2.0 替代库",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2025-11-01",
     },
     "AI-HYGIENE-005-PROTECT-TESTS": {
         "incident_code": "",
         "summary": "裸 `@Ignore`/`@Disabled`、`Assume.assumeTrue(false)`、`return;`、注释 `// @Test`",
         "doc_fix": "修复测试本体，严禁制造“假绿”",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2025-11-01",
     },
     "AI-HYGIENE-006-COMMENTED-CODE": {
         "incident_code": "",
         "summary": "连续 ≥3 行疑似被注释掉的代码块（含分号/花括号/控制流语句）",
         "doc_fix": "删除废弃注释代码块（依赖 Git 历史回溯而非保留大段注释代码）",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2026-11-30",
         "stage": "experimental",
     },
@@ -298,9 +298,39 @@ RULE_METADATA: Dict[str, Dict[str, str]] = {
         "incident_code": "",
         "summary": "新增 `*V2`/`*New`/`*Copy`/`*Old`/`*Bak` 副本类或方法且原版仍存在",
         "doc_fix": "直接在原类/原方法演进或重构替换，禁止平行保留多套副本实现",
-        "owner": "common",
+        "owner": "core",
         "created_at": "2026-11-30",
         "stage": "experimental",
+    },
+    "AI-HYGIENE-008-STUB-PLACEHOLDER": {
+        "incident_code": "",
+        "summary": "非测试代码中的 `not implemented` 异常空壳或 `TODO implement` / `placeholder` 占位注释",
+        "doc_fix": "补齐真实实现，分期交付范围在方案中显式列出并移除占位代码",
+        "owner": "core",
+        "created_at": "2026-12-01",
+        "stage": "experimental",
+    },
+    # Core & Java high-confidence static security rules
+    "SECURITY-001-HARDCODED-SECRET": {
+        "incident_code": "安全红线",
+        "summary": "业务代码/配置中硬编码云 AK/SK、API Token、私钥内容或明文密钥字面量",
+        "doc_fix": "移除明文凭据并轮换，统一通过 Apollo 加密配置 / KMS / 环境变量注入",
+        "owner": "core",
+        "created_at": "2026-12-02",
+    },
+    "SECURITY-002-UNSAFE-DESERIALIZATION": {
+        "incident_code": "安全审查",
+        "summary": "非测试 Java 代码使用 `ObjectInputStream` / `XMLDecoder` 或开启 Fastjson 全局 `setAutoTypeSupport(true)`",
+        "doc_fix": "改用显式类型 JSON 反序列化，禁止开启全局 autoType",
+        "owner": "java",
+        "created_at": "2026-12-02",
+    },
+    "SECURITY-003-SPEL-INJECTION": {
+        "incident_code": "安全审查",
+        "summary": "`SpelExpressionParser` / `parseExpression` 搭配 `StandardEvaluationContext` 存在表达式注入风险",
+        "doc_fix": "替换为 `SimpleEvaluationContext.forReadOnlyDataBinding()` 并禁止拼接不可信输入",
+        "owner": "java",
+        "created_at": "2026-12-02",
     },
 }
 
@@ -363,8 +393,12 @@ def get_max_lsn_number(catalog: List[Dict[str, Any]]) -> int:
 def render_lessons_mapping_tables(catalog: List[Dict[str, Any]]) -> str:
     """Render Markdown mapping tables from the live rule catalog (Single Source of Truth)."""
     team_rules = [r for r in catalog if r["pack"] == "team"]
-    legacy_rules = [r for r in catalog if r["pack"] == "common" and not r["id"].startswith("AI-HYGIENE-")]
-    hygiene_rules = [r for r in catalog if r["pack"] == "common" and r["id"].startswith("AI-HYGIENE-")]
+    legacy_rules = [
+        r for r in catalog
+        if r["pack"] == "java" and not r["id"].startswith("SECURITY-")
+    ]
+    hygiene_rules = [r for r in catalog if r["pack"] == "core" and r["id"].startswith("AI-HYGIENE-")]
+    security_rules = [r for r in catalog if r["id"].startswith("SECURITY-")]
 
     def _team_sort_key(r: Dict[str, Any]) -> Tuple[int, str]:
         m = re.search(r"LSN-(\d+)", r.get("incident_code", ""))
@@ -392,7 +426,7 @@ def render_lessons_mapping_tables(catalog: List[Dict[str, Any]]) -> str:
             "",
             "---",
             "",
-            "### 二、 公共通用技术栈规则 (`common` 包: `guard_lib/packs/common/java_legacy_rules.py`)",
+            "### 二、 Java 语言专项规则 (`java` 包: `guard_lib/packs/languages/java/legacy_rules.py`)",
             "",
             "| 规则编码 | 级别 | 生命周期 | 拦截对象 | 修复建议 |",
             "| :--- | :---: | :---: | :--- | :--- |",
@@ -411,7 +445,7 @@ def render_lessons_mapping_tables(catalog: List[Dict[str, Any]]) -> str:
             "",
             "---",
             "",
-            "### 三、 公共 AI 代码腐化与质量治具规则 (`common` 包: `guard_lib/packs/common/ai_hygiene_rules.py`)",
+            "### 三、 全语言 AI 代码腐化与质量治具规则 (`core` 包: `guard_lib/packs/core/ai_hygiene_rules.py`)",
             "",
             "| 规则编码 | 级别 | 生命周期 | 拦截对象 | 修复建议 |",
             "| :--- | :---: | :---: | :--- | :--- |",
@@ -430,9 +464,28 @@ def render_lessons_mapping_tables(catalog: List[Dict[str, Any]]) -> str:
             "",
             "---",
             "",
-            "### 四、 编辑期 & 提交前架构与热路径设计信号 (`guard_lib/hygiene/design_signals.py`)",
+            "### 四、 高置信度静态安全审查规则 (`core` + `java` 包: `security_rules.py`)",
             "",
-            "> 仅针对 Diff 新增/修改行生效（`severity=WARN`，`strict_upgrade=False`，支持 `// guard:ignore <SIGNAL_ID> <原因>`），自动接入 `guard-agent-hook PostToolUse`、`java-guard --staged` 与 `guard-review diff/packet`。",
+            "| 规则编码 | 归属包 | 级别 | 生命周期 | 拦截对象 | 修复建议 |",
+            "| :--- | :---: | :---: | :---: | :--- | :--- |",
+        ]
+    )
+    for r in security_rules:
+        meta = RULE_METADATA.get(r["id"], {})
+        summary = meta.get("summary") or r.get("name", "")
+        fix = meta.get("doc_fix") or r.get("fix", "")
+        lines.append(
+            f"| `{r['id']}` | `{r['pack']}` | **{r['severity']}** | `{r['stage']}` | {summary} | {fix} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "---",
+            "",
+            "### 五、 编辑期 & 提交前架构与热路径设计信号 (`guard_lib/hygiene/design_signals.py`)",
+            "",
+            "> 仅针对 Diff 新增/修改行生效（`severity=WARN`，`strict_upgrade=False`，支持 `// guard:ignore <SIGNAL_ID> <原因>`），自动接入 `guard-agent-hook PostToolUse`、`ai-guard --staged` 与 `guard-review diff/packet`。",
             "",
             "| 信号编码 | 级别 | 检测对象 | 修复建议 |",
             "| :--- | :---: | :--- | :--- |",

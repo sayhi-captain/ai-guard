@@ -6,9 +6,80 @@ Applicable to any Java 8 + Spring Boot 2.1.x + Dubbo 2.7.3 + MyBatis/MyBatis-Plu
 """
 
 import re
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from guard_lib.core.models import compile_rules
+
+
+def _java_below(min_feature_major: int) -> Callable[[Dict[str, Any]], bool]:
+    """
+    Predicate: return True when a feature introduced in `min_feature_major` is disallowed.
+    - Outside a Java repo (e.g. standalone file / fixture scan): default True (strict baseline).
+    - Inside a Java repo with unknown JDK version (`java_major is None`): fail-open False to avoid false positives.
+    - Inside a Java repo with known `java_major`: True iff `java_major < min_feature_major`.
+    """
+    def _pred(stack: Dict[str, Any]) -> bool:
+        if not stack.get("is_java_project"):
+            return True
+        if "java_major" not in stack:
+            return True
+        major = stack["java_major"]
+        if major is None:
+            return False
+        return int(major) < min_feature_major
+
+    return _pred
+
+
+def _boot_below(max_major: int, max_minor: Optional[int] = None) -> Callable[[Dict[str, Any]], bool]:
+    """Predicate: return True when Spring Boot is below the given version threshold."""
+    def _pred(stack: Dict[str, Any]) -> bool:
+        if not stack.get("is_java_project"):
+            return True
+        boot_major = stack.get("boot_major")
+        boot_minor = stack.get("boot_minor")
+        if boot_major is not None:
+            if max_minor is None:
+                return int(boot_major) < max_major
+            return (int(boot_major), int(boot_minor or 0)) < (max_major, max_minor)
+        java_major = stack.get("java_major")
+        if java_major is not None and int(java_major) >= 17:
+            return False
+        return True
+
+    return _pred
+
+
+def _dubbo_below(target: Tuple[int, ...]) -> Callable[[Dict[str, Any]], bool]:
+    """Predicate: return True when Dubbo version is below `target`."""
+    def _pred(stack: Dict[str, Any]) -> bool:
+        if not stack.get("is_java_project"):
+            return True
+        dt = stack.get("dubbo_tuple")
+        if dt is not None:
+            return tuple(dt) < target
+        java_major = stack.get("java_major")
+        if java_major is not None and int(java_major) >= 17:
+            return False
+        return True
+
+    return _pred
+
+
+def _mp_below(target: Tuple[int, ...]) -> Callable[[Dict[str, Any]], bool]:
+    """Predicate: return True when MyBatis-Plus version is below `target`."""
+    def _pred(stack: Dict[str, Any]) -> bool:
+        if not stack.get("is_java_project"):
+            return True
+        mt = stack.get("mp_tuple")
+        if mt is not None:
+            return tuple(mt) < target
+        java_major = stack.get("java_major")
+        if java_major is not None and int(java_major) >= 17:
+            return False
+        return True
+
+    return _pred
 
 
 def _find_matching_paren(content: str, start_idx: int) -> int:
@@ -257,33 +328,33 @@ def check_redis_ttl(file_path: str, content: str) -> List[Tuple[int, str, str]]:
 _RAW_RULES: List[Dict[str, Any]] = [
     {
         "id": "LEGACY-001-SYNTAX",
-        "name": "Java 9+ 现代语法与 API 泄漏",
+        "name": "Java 高版本语法与 API 越界泄漏",
         "severity": "ERROR",
         "file_types": [".java"],
-        "applies_when": lambda s: s.get("java_major", 8) < 9,
+        "applies_when": _java_below(16),
         "patterns": [
-            (r"\bvar\s+[a-zA-Z0-9_<>]+\s*=", "禁止使用 Java 10+ 的 'var' 局部变量类型推断"),
-            (r"\bvar\s+[a-zA-Z0-9_<>]+\s*:", "禁止使用 Java 10+ 的 'var' 增强 for 循环类型推断"),
-            (r"\(\s*var\b[^)]*\)\s*->", "禁止使用 Java 11+ Lambda 表达式中的 'var' 形参语法"),
-            (r"\b(List|Set|Map)\.of\(", "禁止使用 Java 9+ 的不可变集合工厂 List.of / Set.of / Map.of"),
-            (r"\b(List|Set|Map)\.copyOf\(", "禁止使用 Java 10+ 的不可变集合拷贝 List.copyOf / Set.copyOf / Map.copyOf"),
-            (r"(?<!Collectors)\.toList\(", "禁止使用 Java 16+ Stream.toList()，必须使用 .collect(Collectors.toList())"),
-            (r"\.isBlank\(\s*\)", "禁止使用 Java 11+ String.isBlank()，请使用 StringUtils.isBlank()"),
-            (r"\brecord\s+[A-Z][a-zA-Z0-9_]*\s*\(", "禁止使用 Java 14+ Record 语法，请使用标准 POJO + Lombok/Getter/Setter"),
-            (r'"""', "禁止使用 Java 15+ 文本块语法 (\"\"\")"),
-            (r"\bFiles\.(?:readString|writeString)\(", "禁止使用 Java 11+ Files.readString / Files.writeString，Java 8 请使用 IOUtils 或 Files.readAllBytes"),
-            (r"\bMap\.entry\(", "禁止使用 Java 9+ Map.entry() 静态工厂方法"),
-            (r"\.(?:repeat|strip|stripLeading|stripTrailing)\s*\(", "禁止使用 Java 11+ String 拓展方法 repeat/strip，Java 8 请使用 trim() 或 StringUtils"),
-            (r"\bOptional\s*<[^>]+>\s+\w+\s*=[\s\S]{0,100}?\b\w+\.isEmpty\(\)", "禁止使用 Java 11+ Optional.isEmpty()，Java 8 请使用 !opt.isPresent()"),
+            (r"\bvar\s+[a-zA-Z0-9_<>]+\s*=", "禁止使用 Java 10+ 的 'var' 局部变量类型推断", _java_below(10)),
+            (r"\bvar\s+[a-zA-Z0-9_<>]+\s*:", "禁止使用 Java 10+ 的 'var' 增强 for 循环类型推断", _java_below(10)),
+            (r"\(\s*var\b[^)]*\)\s*->", "禁止使用 Java 11+ Lambda 表达式中的 'var' 形参语法", _java_below(11)),
+            (r"\b(List|Set|Map)\.of\(", "禁止使用 Java 9+ 的不可变集合工厂 List.of / Set.of / Map.of", _java_below(9)),
+            (r"\b(List|Set|Map)\.copyOf\(", "禁止使用 Java 10+ 的不可变集合拷贝 List.copyOf / Set.copyOf / Map.copyOf", _java_below(10)),
+            (r"(?<!Collectors)\.toList\(", "禁止使用 Java 16+ Stream.toList()，必须使用 .collect(Collectors.toList())", _java_below(16)),
+            (r"\.isBlank\(\s*\)", "禁止使用 Java 11+ String.isBlank()，请使用 StringUtils.isBlank()", _java_below(11)),
+            (r"\brecord\s+[A-Z][a-zA-Z0-9_]*\s*\(", "禁止使用 Java 14+ Record 语法，请使用标准 POJO + Lombok/Getter/Setter", _java_below(14)),
+            (r'"""', "禁止使用 Java 15+ 文本块语法 (\"\"\")", _java_below(15)),
+            (r"\bFiles\.(?:readString|writeString)\(", "禁止使用 Java 11+ Files.readString / Files.writeString，请使用 IOUtils 或 Files.readAllBytes", _java_below(11)),
+            (r"\bMap\.entry\(", "禁止使用 Java 9+ Map.entry() 静态工厂方法", _java_below(9)),
+            (r"\.(?:repeat|strip|stripLeading|stripTrailing)\s*\(", "禁止使用 Java 11+ String 拓展方法 repeat/strip，请使用 trim() 或 StringUtils", _java_below(11)),
+            (r"\bOptional\s*<[^>]+>\s+\w+\s*=[\s\S]{0,100}?\b\w+\.isEmpty\(\)", "禁止使用 Java 11+ Optional.isEmpty()，请使用 !opt.isPresent()", _java_below(11)),
         ],
-        "fix": "当前环境为 Java 8 (1.8)，请改用 Java 8 兼容语法和 API。",
+        "fix": "请改用与当前项目目标 JDK 版本兼容的语法和 API（如需调整目标版本，可在 .ai-guard/config.json 配置 toolchain.java.version）。",
     },
     {
         "id": "LEGACY-002-JAKARTA",
         "name": "现代 jakarta.* 包名泄漏",
         "severity": "ERROR",
         "file_types": [".java", ".xml"],
-        "applies_when": lambda s: s.get("boot_major", 2) < 3,
+        "applies_when": _boot_below(3),
         "patterns": [
             (r"import\s+jakarta\.", "禁止使用 jakarta.* 命名空间，Spring Boot 2.x 必须使用 javax.*"),
             (r"<groupId>jakarta\.", "pom.xml 中严禁引入 jakarta.* 依赖，必须使用 javax.* 对应依赖"),
@@ -295,7 +366,7 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "name": "JUnit 5 / PowerMock 混入",
         "severity": "ERROR",
         "file_types": [".java", ".xml"],
-        "applies_when": lambda s: s.get("boot_major", 2) < 3 and s.get("boot_minor", 1) < 4,
+        "applies_when": _boot_below(2, 4),
         "patterns": [
             (r"import\s+org\.junit\.jupiter\.", "禁止使用 JUnit 5 (org.junit.jupiter.*)，项目基座为 JUnit 4"),
             (r"import\s+org\.powermock\.", "禁止新增 PowerMock (会导致 JaCoCo 覆盖率清零与类加载污染)"),
@@ -308,7 +379,7 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "name": "Dubbo 2.7.3 注解与配置偏差",
         "severity": "ERROR",
         "file_types": [".java"],
-        "applies_when": lambda s: s.get("dubbo_tuple", (2, 7, 3)) < (2, 7, 7),
+        "applies_when": _dubbo_below((2, 7, 7)),
         "patterns": [
             (r"@DubboReference\b", "Dubbo 2.7.3 不支持 @DubboReference (2.7.7+才引入)，请用 org.apache.dubbo.config.annotation.Reference"),
             (r"@DubboService\b", "Dubbo 2.7.3 不支持 @DubboService (2.7.7+才引入)，请用 org.apache.dubbo.config.annotation.Service"),
@@ -359,7 +430,7 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "name": "JUnit 5 运行器与注解误用",
         "severity": "ERROR",
         "file_types": [".java"],
-        "applies_when": lambda s: s.get("boot_major", 2) < 3 and s.get("boot_minor", 1) < 4,
+        "applies_when": _boot_below(2, 4),
         "patterns": [
             (r"@ExtendWith\s*\(\s*SpringExtension", "禁止使用 JUnit 5 的 @ExtendWith(SpringExtension.class)，Spring Boot 2.1.7 纯支持 JUnit 4"),
         ],
@@ -370,7 +441,7 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "name": "Spring 5.2+ 动态属性注入泄漏",
         "severity": "ERROR",
         "file_types": [".java"],
-        "applies_when": lambda s: s.get("boot_major", 2) < 3 and s.get("boot_minor", 1) < 3,
+        "applies_when": _boot_below(2, 3),
         "patterns": [
             (r"(?<![a-zA-Z0-9_])@DynamicPropertySource\b", "Spring 5.1.9 (Boot 2.1.7) 尚未引入 @DynamicPropertySource (Spring 5.2.5+引入)，直接使用会导致编译失败！"),
             (r"import\s+org\.springframework\.test\.context\.DynamicPropertySource", "Spring 5.1.9 尚未引入 DynamicPropertySource 类"),
@@ -382,7 +453,7 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "name": "MyBatis-Plus 3.4+ 高版本类与主键枚举泄漏",
         "severity": "ERROR",
         "file_types": [".java"],
-        "applies_when": lambda s: s.get("mp_tuple", (3, 2, 0)) < (3, 4, 0),
+        "applies_when": _mp_below((3, 4, 0)),
         "patterns": [
             (r"\b(MybatisPlusInterceptor|PaginationInnerInterceptor)\b", "MyBatis-Plus 3.1~3.3 尚未引入 MybatisPlusInterceptor 体系 (3.4.0+引入)，直接使用报 ClassNotFoundException！"),
         ],
@@ -472,13 +543,13 @@ _RAW_RULES: List[Dict[str, Any]] = [
     },
 ]
 
-JAVA_LEGACY_RULES = compile_rules(_RAW_RULES, pack_name="common")
+JAVA_LEGACY_RULES = compile_rules(_RAW_RULES, pack_name="java")
 
-COMMON_LEGACY_UNSUPPRESSIBLE_RULES: Set[str] = {
+JAVA_LEGACY_UNSUPPRESSIBLE_RULES: Set[str] = {
     "LEGACY-015-TX-ISOLATION",
 }
 
-COMMON_LEGACY_FROZEN_RULES: Set[str] = {
+JAVA_LEGACY_FROZEN_RULES: Set[str] = {
     "LEGACY-001-SYNTAX",
     "LEGACY-002-JAKARTA",
     "LEGACY-004-DUBBO",

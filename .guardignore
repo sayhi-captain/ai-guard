@@ -1,4 +1,4 @@
-# Java AI Local Guard - Ignore Patterns
+# AI Local Guard - Ignore Patterns
 # Syntax is similar to .gitignore (anchored to repository root with leading slash)
 
 # Build outputs & dependencies

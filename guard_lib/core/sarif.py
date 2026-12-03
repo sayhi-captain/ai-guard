@@ -97,12 +97,12 @@ def build_sarif_report(
             {
                 "tool": {
                     "driver": {
-                        "name": "java-ai-guard",
+                        "name": "ai-guard",
                         "version": VERSION,
-                        "informationUri": "https://github.com/local/java-ai-guard",
+                        "informationUri": "https://github.com/local/ai-guard",
                         "rules": rules_payload,
                         "properties": {
-                            "enabledPacks": sorted(enabled_packs) if enabled_packs else ["common", "team"],
+                            "enabledPacks": sorted(enabled_packs) if enabled_packs else ["core", "java", "team"],
                         },
                     }
                 },

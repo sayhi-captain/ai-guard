@@ -10,6 +10,7 @@ Addresses long-running AI coding failure modes:
 - AI-HYGIENE-005: Protect tests from silent disabling (@Ignore, Assume.assumeTrue(false), commented @Test)
 - AI-HYGIENE-006: Commented-out code blocks (>=3 consecutive code-like // lines)
 - AI-HYGIENE-007: Duplicate variant classes/methods (*V2/*New/*Copy/*Old/*Bak when original still exists)
+- AI-HYGIENE-008: Stub placeholder implementations ("not implemented" throws / "TODO implement" comments)
 """
 
 import os
@@ -452,6 +453,45 @@ def check_commented_code_blocks(file_path: str, raw_content: str) -> List[Tuple[
     return violations
 
 
+_NOT_DONE_WORDS = r"(?:not\s+(?:yet\s+)?implemented|stub|placeholder|未实现|待实现|暂未实现)"
+_STUB_WORDS = r"(?:" + _NOT_DONE_WORDS + r"|todo|fixme)"
+_STUB_THROW_RE = re.compile(
+    r"\bthrow\s+new\s+(?:"
+    r"NotImplementedException\s*\(\s*(?:\"[^\"]*\")?\s*\)"
+    r"|(?:UnsupportedOperationException|IllegalStateException|RuntimeException|Error)"
+    r"\s*\(\s*[\"'`][^\"'`]*" + _STUB_WORDS + r"[^\"'`]*[\"'`]\s*\)"
+    r")",
+    re.IGNORECASE,
+)
+_STUB_COMMENT_RE = re.compile(
+    r"(?://|/\*+|^\s*\*)\s*(?:"
+    r"(?:TODO|FIXME)\b[:\s\-]*(?:implement|impl\b|fill\s+in|stub|实现|补充|待实现)"
+    r"|" + _NOT_DONE_WORDS + r"\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def check_stub_placeholders(file_path: str, raw_content: str) -> List[Tuple[int, str, str]]:
+    """AI-HYGIENE-008: detect shell implementations left behind by an AI (stub throws / 'TODO implement')."""
+    violations: List[Tuple[int, str, str]] = []
+    for idx, line in enumerate(raw_content.splitlines(), 1):
+        if _STUB_THROW_RE.search(line):
+            kind = "抛出“未实现”异常的空壳方法"
+        elif _STUB_COMMENT_RE.search(line):
+            kind = "“TODO implement / not implemented / placeholder”占位注释"
+        else:
+            continue
+        violations.append(
+            (
+                idx,
+                line.strip()[:80],
+                f"【AI 空壳占位告警】检测到{kind}，功能尚未真正落地；请补齐实现，或在验收前明确剔除该范围",
+            )
+        )
+    return violations
+
+
 _VARIANT_SUFFIX_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]{2,}?)(V[2-9]|New|Copy|Old|Bak)$")
 _METHOD_DECL_VARIANT_RE = re.compile(
     r"(?:(?:public|protected|private)\s+(?:static\s+)?(?:final\s+)?(?:<[^>]+>\s+)?[A-Za-z_][\w<>\[\].,\s?]*\s+|"
@@ -610,9 +650,21 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "checker": check_duplicate_variants,
         "fix": "直接在原类/原方法演进或完成替换后删除旧版，禁止平行保留多套副本实现。",
     },
+    {
+        "id": "AI-HYGIENE-008-STUB-PLACEHOLDER",
+        "name": "空壳占位实现检测 (not implemented 异常 / TODO implement 占位)",
+        "severity": "WARN",
+        "strict_upgrade": False,
+        "file_types": [".java", ".ts", ".tsx", ".js"],
+        "applies_to_file": is_non_test_source_file,
+        "use_raw_content": True,
+        "patterns": [],
+        "checker": check_stub_placeholders,
+        "fix": "补齐真实实现；确需分期交付的范围请在方案中显式列出并移除占位代码，禁止带着空壳宣称完成。",
+    },
 ]
 
-AI_HYGIENE_RULES = compile_rules(_RAW_RULES, pack_name="common")
+AI_HYGIENE_RULES = compile_rules(_RAW_RULES, pack_name="core")
 
-COMMON_HYGIENE_UNSUPPRESSIBLE_RULES: Set[str] = set()
-COMMON_HYGIENE_FROZEN_RULES: Set[str] = set()
+CORE_HYGIENE_UNSUPPRESSIBLE_RULES: Set[str] = set()
+CORE_HYGIENE_FROZEN_RULES: Set[str] = set()

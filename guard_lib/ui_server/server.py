@@ -66,7 +66,7 @@ class GuardUIHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
-        if os.environ.get("JAVA_GUARD_UI_DEBUG") == "1":
+        if os.environ.get("AI_GUARD_UI_DEBUG") == "1":
             sys.stderr.write(f"[guard-ui] {self.address_string()} - {format % args}\n")
 
     def _allowed_hosts(self) -> Tuple[str, str]:

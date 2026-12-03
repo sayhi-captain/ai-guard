@@ -135,12 +135,16 @@ def is_release_branch(branch: Optional[str]) -> bool:
 
 
 def resolve_record_pack(record: Dict[str, Any], rule_pack_map: Dict[str, str]) -> str:
-    """Resolve pack ('common'/'team'/'unknown') with legacy JSONL fallback."""
-    pack = record.get("pack")
-    if pack in ("common", "team"):
-        return str(pack)
+    """Resolve pack ('core'/'java'/'team'/'unknown') with legacy JSONL fallback."""
     rid = str(record.get("rule_id", "") or "")
-    return rule_pack_map.get(rid, "unknown")
+    if rid and rid in rule_pack_map:
+        return rule_pack_map[rid]
+    pack = record.get("pack")
+    if pack in ("core", "java", "team"):
+        return str(pack)
+    if pack == "common":
+        return "core"
+    return "unknown"
 
 
 def classify_bypass_kind(reason: Optional[str]) -> str:
@@ -161,18 +165,24 @@ def _is_release_noise(record: Dict[str, Any]) -> bool:
     )
 
 
+def _pack_filter_matches(value: str, pack_filter: str) -> bool:
+    if pack_filter == "common":
+        return value in ("core", "java", "common")
+    return value == pack_filter
+
+
 def _matches_pack(
     record: Dict[str, Any], pack_filter: Optional[str], rule_pack_map: Dict[str, str]
 ) -> bool:
     if not pack_filter or pack_filter == "all":
         return True
     if "rule_id" in record and record.get("rule_id"):
-        return resolve_record_pack(record, rule_pack_map) == pack_filter
+        return _pack_filter_matches(resolve_record_pack(record, rule_pack_map), pack_filter)
     if "scope" in record:
-        return record.get("scope") == pack_filter
+        return _pack_filter_matches(str(record.get("scope") or ""), pack_filter)
     rule_ids = record.get("rule_ids")
     if isinstance(rule_ids, list) and rule_ids:
-        return any(rule_pack_map.get(rid) == pack_filter for rid in rule_ids)
+        return any(_pack_filter_matches(rule_pack_map.get(rid, "unknown"), pack_filter) for rid in rule_ids)
     return True
 
 
@@ -212,6 +222,8 @@ def compute_repeated_clusters(
 
     lesson_groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for ls in lessons:
+        if ls.get("status", "active") == "superseded":
+            continue
         tag = ls.get("tag", "UNTAGGED")
         lesson_groups[tag].append(ls)
 
@@ -641,7 +653,7 @@ def query_audit_events(
         if event_group == "agent_hooks":
             rids = item.get("rule_ids") or []
             item["pack"] = (
-                rule_pack_map.get(rids[0], "unknown") if rids else "common"
+                rule_pack_map.get(rids[0], "unknown") if rids else "core"
             )
         else:
             item["pack"] = resolve_record_pack(item, rule_pack_map)
@@ -670,12 +682,15 @@ def build_promote_lesson(
 
     latest = matched[-1]
     scope = latest.get("scope", "team")
-    target_pack_dir = "guard_lib/packs/common" if scope == "common" else "guard_lib/packs/team"
-    target_rule_doc = (
-        "rules/common/JAVA8-LEGACY-GUIDE.md"
-        if scope == "common"
-        else "rules/team/INDATA-LESSONS-GUIDE.md"
-    )
+    if scope in ("core", "common"):
+        target_pack_dir = "guard_lib/packs/core"
+        target_rule_doc = "rules/core/WORKFLOW-GOVERNANCE.md"
+    elif scope == "java":
+        target_pack_dir = "guard_lib/packs/languages/java"
+        target_rule_doc = "rules/languages/java/JAVA8-LEGACY-GUIDE.md"
+    else:
+        target_pack_dir = "guard_lib/packs/team"
+        target_rule_doc = "rules/team/INDATA-LESSONS-GUIDE.md"
     rule_id_slug = re.sub(r"[^A-Z0-9]+", "-", tag.upper()).strip("-") or "CUSTOM"
     rule_id = f"LESSON-CUSTOM-{rule_id_slug}"
     summaries = [m.get("summary", "") for m in matched if m.get("summary")]
@@ -727,12 +742,12 @@ def build_promote_lesson(
     full_lines = [
         f"# 🚀 规则沉淀模板: `{tag}` (累计 {len(matched)} 次, scope={scope})",
         "",
-        f"## 1. 写入规范文档 (`AGENTS.md` / `{target_rule_doc}` / `rules/common/REVIEW-CHECKLIST.md`)",
+        f"## 1. 写入规范文档 (`AGENTS.md` / `{target_rule_doc}` / `rules/core/REVIEW-CHECKLIST.md`)",
         "```markdown",
         markdown_snippet,
         "```",
         "",
-        f"## 2. 推荐：直接落地为仓库本地规则包 (`.java-guard/packs/{rule_id_slug.lower()}.json`，无需改动核心代码)",
+        f"## 2. 推荐：直接落地为仓库本地规则包 (`.ai-guard/packs/{rule_id_slug.lower()}.json`，无需改动核心代码)",
         "```json",
         local_pack_json,
         "```",
@@ -759,6 +774,180 @@ def build_promote_lesson(
     }
 
 
+def evaluate_lesson_staleness(
+    lessons: List[Dict[str, Any]],
+    repo_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Enrich lesson records with `effective_status` (`active` | `needs_review` | `superseded`)
+    by checking whether files declared in `applies_to` changed in git after the recorded `commit`.
+    """
+    from guard_lib.core.git_utils import is_git_repo, run_git
+    from guard_lib.hygiene.critical_paths import glob_match_path
+
+    diff_cache: Dict[Tuple[str, str], List[str]] = {}
+    enriched: List[Dict[str, Any]] = []
+
+    for ls in lessons:
+        item = dict(ls)
+        base_status = str(item.get("status") or "active")
+        item["status"] = base_status
+        item["effective_status"] = base_status
+        item["stale_changed_files"] = []
+
+        applies = [str(p).strip() for p in (item.get("applies_to") or []) if str(p).strip()]
+        commit = str(item.get("commit") or "").strip()
+        target_repo = os.path.abspath(repo_path) if repo_path else str(item.get("repo_path") or "").strip()
+
+        if base_status == "active" and applies and commit and target_repo and os.path.isdir(target_repo):
+            cache_key = (target_repo, commit)
+            if cache_key not in diff_cache:
+                if is_git_repo(target_repo):
+                    r = run_git(target_repo, ["diff", "--name-only", f"{commit}..HEAD"])
+                    diff_cache[cache_key] = (
+                        [ln.strip().replace("\\", "/") for ln in r.stdout.splitlines() if ln.strip()]
+                        if r.returncode == 0
+                        else []
+                    )
+                else:
+                    diff_cache[cache_key] = []
+            changed_since = diff_cache[cache_key]
+            matched_files = [
+                f for f in changed_since if any(glob_match_path(f, pat) for pat in applies)
+            ]
+            if matched_files:
+                item["effective_status"] = "needs_review"
+                item["stale_changed_files"] = matched_files[:10]
+                item["stale_reason"] = (
+                    f"关联源码自 `{commit[:8]}` 后已发生变动 ({', '.join(matched_files[:3])})，建议复核该结论是否仍适用"
+                )
+        enriched.append(item)
+    return enriched
+
+
+def search_lessons(
+    query: str = "",
+    file_path: str = "",
+    include_superseded: bool = False,
+    audit_dir: Optional[str] = None,
+    repo_path: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    On-demand progressive lesson retrieval ranked by status & relevance:
+    `active` > `needs_review` > `superseded` (superseded excluded by default).
+    """
+    from guard_lib.hygiene.critical_paths import glob_match_path
+
+    target_dir = audit_dir or get_audit_dir()
+    raw = load_jsonl(os.path.join(target_dir, "lessons.jsonl"))
+    lessons = evaluate_lesson_staleness(raw, repo_path=repo_path)
+
+    terms = [t.lower() for t in re.split(r"[\s,]+", (query or "").strip()) if t]
+    norm_file = (file_path or "").strip().replace("\\", "/").lstrip("./")
+
+    status_rank = {"active": 0, "needs_review": 1, "superseded": 2}
+    scored: List[Tuple[int, int, str, Dict[str, Any]]] = []
+
+    for item in lessons:
+        eff = item.get("effective_status", "active")
+        if eff == "superseded" and not include_superseded:
+            continue
+
+        applies = [str(p).strip() for p in (item.get("applies_to") or []) if str(p).strip()]
+        file_hit = False
+        if norm_file:
+            file_hit = any(glob_match_path(norm_file, pat) for pat in applies)
+            if not file_hit and not terms:
+                continue
+
+        haystack = " ".join(
+            [
+                str(item.get("id") or ""),
+                str(item.get("tag") or ""),
+                str(item.get("summary") or ""),
+                str(item.get("scope") or ""),
+                " ".join(applies),
+            ]
+        ).lower()
+
+        term_hits = sum(1 for t in terms if t in haystack)
+        if terms and term_hits == 0 and not file_hit:
+            continue
+
+        score = term_hits * 10 + (15 if file_hit else 0)
+        scored.append(
+            (
+                status_rank.get(eff, 1),
+                -score,
+                str(item.get("timestamp") or ""),
+                item,
+            )
+        )
+
+    scored.sort(key=lambda tup: (tup[0], tup[1], tup[2]))
+    return [tup[3] for tup in scored]
+
+
+def compute_review_convergence_stats(review_runs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Compute Review cycles-to-pass statistics from review_runs.jsonl."""
+    total_runs = len(review_runs)
+    converged_rounds = [
+        int(r.get("round", 1))
+        for r in review_runs
+        if r.get("converged") is True and isinstance(r.get("round"), int)
+    ]
+    all_rounds = [int(r.get("round", 1)) for r in review_runs if isinstance(r.get("round"), int)]
+    over_limit = sum(1 for r in review_runs if int(r.get("round", 0) or 0) >= 3 and not r.get("converged"))
+    avg_cycles = round(sum(converged_rounds) / len(converged_rounds), 2) if converged_rounds else 0.0
+    max_round = max(all_rounds) if all_rounds else 0
+    return {
+        "total_runs": total_runs,
+        "converged_cycles": len(converged_rounds),
+        "avg_cycles_to_pass": avg_cycles,
+        "max_round": max_round,
+        "over_limit_runs": over_limit,
+    }
+
+
+def compute_feedback_noise_stats(feedbacks: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarize human disposition distribution (fixed/rejected/intentional/ignored) by rule."""
+    counts: Counter = Counter()
+    by_rule: Dict[str, Counter] = defaultdict(Counter)
+    for rec in feedbacks:
+        disp = str(rec.get("disposition") or "").strip().lower()
+        rid = str(rec.get("rule_id") or "").strip() or "UNKNOWN"
+        if not disp:
+            continue
+        counts[disp] += 1
+        by_rule[rid][disp] += 1
+
+    total = sum(counts.values())
+    noise_cnt = counts.get("rejected", 0) + counts.get("ignored", 0)
+    noise_rate = round(noise_cnt / total * 100.0, 1) if total else 0.0
+    rule_rows = []
+    for rid, c in sorted(by_rule.items()):
+        rtot = sum(c.values())
+        rnoise = c.get("rejected", 0) + c.get("ignored", 0)
+        rule_rows.append(
+            {
+                "rule_id": rid,
+                "total": rtot,
+                "fixed": c.get("fixed", 0),
+                "rejected": c.get("rejected", 0),
+                "intentional": c.get("intentional", 0),
+                "ignored": c.get("ignored", 0),
+                "noise_rate_pct": round(rnoise / rtot * 100.0, 1) if rtot else 0.0,
+            }
+        )
+    rule_rows.sort(key=lambda x: (-x["noise_rate_pct"], -x["total"], x["rule_id"]))
+    return {
+        "total": total,
+        "counts": dict(counts),
+        "noise_rate_pct": noise_rate,
+        "by_rule": rule_rows,
+    }
+
+
 def archive_audit_logs(audit_dir: Optional[str] = None) -> List[str]:
     """Safely archive non-empty audit JSONL logs into audit/archive/ and remove empty ones."""
     target_dir = audit_dir or get_audit_dir()
@@ -767,7 +956,7 @@ def archive_audit_logs(audit_dir: Optional[str] = None) -> List[str]:
     timestamp_suffix = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     archived_files: List[str] = []
 
-    for prefix in ("interceptions", "bypasses", "lessons", "agent_hooks"):
+    for prefix in ("interceptions", "bypasses", "lessons", "agent_hooks", "review_runs", "review_feedback"):
         log_path = os.path.join(target_dir, f"{prefix}.jsonl")
         if os.path.exists(log_path) and os.path.getsize(log_path) > 0:
             dest_path = os.path.join(archive_dir, f"{prefix}_{timestamp_suffix}.jsonl")
@@ -803,6 +992,16 @@ def generate_markdown_report(
     interceptions = [r for r in raw_interceptions if _matches_source(r, include_test)]
     bypasses = [r for r in raw_bypasses if _matches_source(r, include_test)]
     lessons = [r for r in raw_lessons if _matches_source(r, include_test)]
+    review_runs = [
+        r
+        for r in load_jsonl(os.path.join(target_dir, "review_runs.jsonl"), since_cutoff=since_cutoff)
+        if _matches_source(r, include_test)
+    ]
+    feedbacks = [
+        r
+        for r in load_jsonl(os.path.join(target_dir, "review_feedback.jsonl"), since_cutoff=since_cutoff)
+        if _matches_source(r, include_test)
+    ]
 
     frozen_rules = get_frozen_rules()
     rule_pack_map = get_rule_pack_map()
@@ -815,7 +1014,7 @@ def generate_markdown_report(
     def p(text: str = "") -> None:
         lines.append(text)
 
-    p(f"# 🛡️ Java AI Local Guard 运行巡检与规则健康度报告 (v{VERSION})")
+    p(f"# 🛡️ AI Local Guard 运行巡检与规则健康度报告 (v{VERSION})")
     p()
     p(f"- **巡检基准目录**: `{BASE_DIR}` (审计目录: `{target_dir}`)")
     if since_str and since_cutoff:
@@ -832,7 +1031,7 @@ def generate_markdown_report(
         p(f"> ⚠️ **日志体积提示**: 检测到审计日志文件较大: {', '.join(large_logs)}。建议执行 `guard-audit --clear-logs` 安全归档历史日志。")
         p()
 
-    if not interceptions and not bypasses and not lessons:
+    if not interceptions and not bypasses and not lessons and not review_runs and not feedbacks:
         if since_str:
             p(f"ℹ️ 在指定时间窗口 (`--since {since_str}`) 内暂无拦截、绕过或踩坑记录。")
         else:
@@ -928,7 +1127,12 @@ def generate_markdown_report(
             p("### 1. 静态规则高频复发 (AI 习惯性反复踩坑)")
             for item in clusters["repeated_rules"]:
                 repos_str = ", ".join(item["repos"]) if item["repos"] else "-"
-                target_doc = "rules/common/" if item["pack"] == "common" else "rules/team/"
+                if item["pack"] in ("core", "common"):
+                    target_doc = "rules/core/"
+                elif item["pack"] == "java":
+                    target_doc = "rules/languages/java/"
+                else:
+                    target_doc = "rules/team/"
                 p(
                     f"- 🔥 **`{item['rule_id']}`** (`{item['pack']}`) 累计触发 **{item['count']}** 次 (涉及仓库: `{repos_str}`)"
                 )
@@ -939,14 +1143,44 @@ def generate_markdown_report(
         if clusters["repeated_lessons"]:
             p("### 2. 人工/Review 踩坑记录达到沉淀阈值 (≥2 次 → 建议升级为硬规则)")
             for item in clusters["repeated_lessons"]:
-                target_dir = "guard_lib/packs/common/" if item["scope"] == "common" else "guard_lib/packs/team/"
+                if item["scope"] in ("core", "common"):
+                    target_dir = "guard_lib/packs/core/"
+                    target_rules_dir = "rules/core/"
+                elif item["scope"] == "java":
+                    target_dir = "guard_lib/packs/languages/java/"
+                    target_rules_dir = "rules/languages/java/"
+                else:
+                    target_dir = "guard_lib/packs/team/"
+                    target_rules_dir = "rules/team/"
                 p(
                     f"- 📌 标签 **`{item['tag']}`** (`scope={item['scope']}`) 已重复出现 **{item['count']}** 次！最新摘要: {item['latest_summary']}"
                 )
                 p(
-                    f"  > **沉淀动作**: 符合“同类问题 ≥2 次立刻固化”原则，请将其抽象为 `{target_dir}` 静态规则或写入 `rules/{item['scope']}/` 与 `REVIEW-CHECKLIST.md`。"
+                    f"  > **沉淀动作**: 符合“同类问题 ≥2 次立刻固化”原则，请将其抽象为 `{target_dir}` 静态规则或写入 `{target_rules_dir}` 与 `REVIEW-CHECKLIST.md`。"
                 )
             p()
+
+    if review_runs or feedbacks:
+        p("## 五、 Review 收敛效率与人工处置噪声分布")
+        p()
+        if review_runs:
+            rc = compute_review_convergence_stats(review_runs)
+            p(
+                f"- **Review 轮次统计**: 共记录 **{rc['total_runs']}** 轮 | 收敛周期 **{rc['converged_cycles']}** 次 | "
+                f"平均 `cycles-to-pass`: **{rc['avg_cycles_to_pass']}** | 峰值轮次: **{rc['max_round']}** | 超限告警轮次(≥3轮): **{rc['over_limit_runs']}**"
+            )
+        if feedbacks:
+            fb = compute_feedback_noise_stats(feedbacks)
+            c = fb["counts"]
+            p(
+                f"- **人工处置分布** (共 **{fb['total']}** 条, 噪声率 `{fb['noise_rate_pct']}%`): "
+                f"`fixed={c.get('fixed', 0)}` | `intentional={c.get('intentional', 0)}` | `rejected={c.get('rejected', 0)}` | `ignored={c.get('ignored', 0)}`"
+            )
+            for row in fb["by_rule"][:8]:
+                p(
+                    f"  - `{row['rule_id']}`: fixed={row['fixed']}, intentional={row['intentional']}, rejected={row['rejected']}, ignored={row['ignored']} (噪声率 `{row['noise_rate_pct']}%`)"
+                )
+        p()
 
     p("---")
     p("*💡 本报告由 `guard-audit` 生成。可使用 `guard-audit --record-lesson <tag> <summary> --scope common|team` 持续沉淀 Review 踩坑。*")

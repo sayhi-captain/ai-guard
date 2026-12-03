@@ -19,8 +19,9 @@ from guard_lib.core.config import load_repo_config
 from guard_lib.core.git_utils import is_git_repo, load_guardignore, run_git
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.scanner import scan_directory
+from guard_lib.hygiene.branch_ledger import check_branch_baseline
 
-_CONFIG_FILENAME = ".java-guard-release.json"
+_CONFIG_FILENAME = ".ai-guard-release.json"
 _MAX_SNAPSHOTS = 10
 _MAX_SNAPSHOT_FILE_BYTES = 256 * 1024
 
@@ -32,12 +33,12 @@ def _get_release_store_dir(repo_path: str) -> str:
         if git_dir:
             if not os.path.isabs(git_dir):
                 git_dir = os.path.join(repo_path, git_dir)
-            return os.path.join(git_dir, ".java_guard_releases")
-    return os.path.join(repo_path, ".java_guard_releases")
+            return os.path.join(git_dir, ".ai_guard_releases")
+    return os.path.join(repo_path, ".ai_guard_releases")
 
 
 def load_release_config(repo_path: str) -> Dict[str, Any]:
-    """Load merged release config from .java-guard/config.json and legacy .java-guard-release.json."""
+    """Load merged release config from .ai-guard/config.json and legacy .ai-guard-release.json."""
     merged = load_repo_config(repo_path).get("release")
     return dict(merged) if isinstance(merged, dict) else {}
 
@@ -116,7 +117,7 @@ def save_release_snapshot(repo_path: str, label: Optional[str] = None) -> Dict[s
 
     snapshot_targets = cfg.get("snapshot_files") or []
     if not snapshot_targets:
-        for default_f in ("pom.xml", "package.json", "guard_lib/__init__.py", ".java-guard-release.json"):
+        for default_f in ("pom.xml", "package.json", "guard_lib/__init__.py", ".ai-guard-release.json"):
             if os.path.isfile(os.path.join(abs_repo, default_f)):
                 snapshot_targets.append(default_f)
 
@@ -237,7 +238,7 @@ def run_release_checks(
         git_dir = r.stdout.strip()
         if git_dir and not os.path.isabs(git_dir):
             git_dir = os.path.join(abs_repo, git_dir)
-        receipt_path = os.path.join(git_dir, ".java_guard_verified") if git_dir else ""
+        receipt_path = os.path.join(git_dir, ".ai_guard_verified") if git_dir else ""
         head_sha = run_git(abs_repo, ["rev-parse", "-q", "--verify", "HEAD"]).stdout.strip()
         head_tree = run_git(abs_repo, ["rev-parse", "-q", "--verify", "HEAD^{tree}"]).stdout.strip()
 
@@ -246,7 +247,7 @@ def run_release_checks(
                 "verify_receipt",
                 False,
                 "FAIL",
-                "缺少本地验证凭证 (.git/.java_guard_verified)，请先执行 `agent-verify --full-verify`（或 `--changed-tests`）。",
+                "缺少本地验证凭证 (.git/.ai_guard_verified)，请先执行 `agent-verify --full-verify`（或 `--changed-tests`）。",
             )
         else:
             try:
@@ -343,7 +344,7 @@ def run_release_checks(
                 f"版本号 `{target_ver}` 在所有声明文件与历史快照校验中保持一致。",
             )
     else:
-        add_check("version_sync", True, "SKIP", "未指定 --version 且无 .java-guard-release.json 版本文件清单。")
+        add_check("version_sync", True, "SKIP", "未指定 --version 且无 .ai-guard-release.json 版本文件清单。")
 
     # 4. static_scan
     ignore_patterns = load_guardignore(abs_repo)
@@ -404,6 +405,21 @@ def run_release_checks(
             )
     else:
         add_check("safe_mode_check", True, "SKIP", "未配置 safe_mode_markers 兜底标记清单。")
+
+    # 6. branch_baseline (LSN-008: verify branch ledger parent baseline when tracked or enforced)
+    if is_git:
+        bl_res = check_branch_baseline(abs_repo)
+        require_bl = bool(cfg.get("require_branch_baseline", False))
+        if bl_res.get("disallowed_parent"):
+            add_check("branch_baseline", False, "FAIL", str(bl_res.get("detail", "")))
+        elif bl_res.get("ok"):
+            add_check("branch_baseline", True, str(bl_res.get("status", "PASS")), str(bl_res.get("detail", "")))
+        elif require_bl:
+            add_check("branch_baseline", False, "FAIL", str(bl_res.get("detail", "")))
+        else:
+            add_check("branch_baseline", True, "SKIP", str(bl_res.get("detail", "")))
+    else:
+        add_check("branch_baseline", True, "SKIP", "当前目录非 Git 仓库，跳过分支基线检查。")
 
     overall_passed = all(c["passed"] for c in checks)
     return {

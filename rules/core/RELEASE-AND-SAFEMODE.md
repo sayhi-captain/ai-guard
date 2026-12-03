@@ -5,7 +5,7 @@
 ---
 
 ## 1. 程序化发版门禁 (`guard-release`)
-1. 在仓库根目录按需添加 `.java-guard-release.json`（字段均可选）：
+1. 在仓库根目录按需添加 `.ai-guard-release.json`（字段均可选）：
    ```json
    {
      "version_files": ["pom.xml", "README.md"],
@@ -20,7 +20,7 @@
    - `guard-release snapshot --dir . --label <x.y.z>`：保存当前 commit SHA 与关键配置快照（保留最近 10 份）。
 3. **回滚预案**：
    - `guard-release rollback-plan --dir .`：基于最近两份快照输出配置文件 diff 与一键回退命令。
-4. **`pre-push` 联动**：存在 `.java-guard-release.json` 的仓库向 `release/*` 或 `v*` 标签推送时，`hooks/pre-push` 自动触发 `guard-release check`。
+4. **`pre-push` 联动**：存在 `.ai-guard-release.json` 的仓库向 `release/*` 或 `v*` 标签推送时，`hooks/pre-push` 自动触发 `guard-release check`。
 
 ---
 

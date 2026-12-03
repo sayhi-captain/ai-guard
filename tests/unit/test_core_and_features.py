@@ -5,8 +5,8 @@ Fast Unit & Component Test Suite (C3)
 Covers pure functions and core workflows in sub-second execution time:
 - Unified diff parsing & inline suppressions (including unsuppressible redlines)
 - Safe-mode fail_open diagnostics
-- Unified config (.java-guard/config.json) & local declarative packs (E2, E3)
-- SARIF 2.1.0 & `java-guard ci` MR gate (E4, E5)
+- Unified config (.ai-guard/config.json) & local declarative packs (E2, E3)
+- SARIF 2.1.0 & `ai-guard ci` MR gate (E4, E5)
 - Audit source classification & test-noise filtering
 - Critical paths B1 (PreToolUse inject), B2 (max_changed_lines/mixed refactor), B3 (verify receipt)
 - Content-based duplication detection (D1), AI-HYGIENE-006/007 (D2/D3), DESIGN-005 (D5), Churn (D4)
@@ -20,7 +20,7 @@ import tempfile
 import unittest
 
 from guard_lib.agent_hook.handler import _consume_pending_alert, _handle_pre_tool_use
-from guard_lib.cli.java_guard_cli import run_ci_subcommand
+from guard_lib.cli.ai_guard_cli import run_ci_subcommand
 from guard_lib.core.audit import classify_audit_source
 from guard_lib.core.audit_analytics import analyze_audit, compute_hook_latency_stats
 from guard_lib.core.config import load_repo_config
@@ -90,7 +90,7 @@ class TestCoreFoundations(unittest.TestCase):
 class TestConfigAndLocalPacks(unittest.TestCase):
     def test_unified_config_and_local_pack_rules(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            jg_dir = os.path.join(td, ".java-guard")
+            jg_dir = os.path.join(td, ".ai-guard")
             packs_dir = os.path.join(jg_dir, "packs")
             os.makedirs(packs_dir, exist_ok=True)
             with open(os.path.join(jg_dir, "config.json"), "w", encoding="utf-8") as fp:
@@ -115,7 +115,7 @@ class TestConfigAndLocalPacks(unittest.TestCase):
 
             cfg = load_repo_config(td)
             self.assertEqual(cfg["thresholds"]["doc_map_max_lines"], 100)
-            self.assertIn(".java-guard/config.json", cfg["sources"])
+            self.assertIn(".ai-guard/config.json", cfg["sources"])
 
             violations = scan_text(
                 os.path.join(td, "Worker.java"),
@@ -150,7 +150,7 @@ class TestSarifAndCiGate(unittest.TestCase):
             violations = scan_text(good_p, 'import jakarta.servlet.http.HttpServletRequest;\n', repo_path=td)
             sarif = build_sarif_report(violations, repo_path=td)
             self.assertEqual(sarif["version"], "2.1.0")
-            self.assertEqual(sarif["runs"][0]["tool"]["driver"]["name"], "java-ai-guard")
+            self.assertEqual(sarif["runs"][0]["tool"]["driver"]["name"], "ai-guard")
             self.assertEqual(sarif["runs"][0]["results"][0]["ruleId"], "LEGACY-002-JAKARTA")
 
             rc = run_ci_subcommand(["--base", base_sha, "--dir", td, "--format", "sarif"])
@@ -216,7 +216,7 @@ class TestCriticalPaths(unittest.TestCase):
 
     def test_b1_b2_b3_critical_paths_end_to_end(self) -> None:
         with tempfile.TemporaryDirectory() as td:
-            jg = os.path.join(td, ".java-guard")
+            jg = os.path.join(td, ".ai-guard")
             os.makedirs(jg, exist_ok=True)
             with open(os.path.join(jg, "critical-paths.json"), "w", encoding="utf-8") as fp:
                 json.dump(

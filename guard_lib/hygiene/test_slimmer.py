@@ -20,7 +20,7 @@ from guard_lib.core.git_utils import (
 )
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.tokenizer import mask_comments
-from guard_lib.packs.common.ai_hygiene_rules import (
+from guard_lib.packs.core.ai_hygiene_rules import (
     check_disabled_tests,
     check_trivial_tests,
     extract_junit_test_methods,

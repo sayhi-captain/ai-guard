@@ -1,6 +1,6 @@
 # 公共技术年代规范：Java 8 + 遗留中间件约束 (`common` 包)
 
-> 适用范围：所有 **Java 8 + Spring Boot 2.1.x (Spring 5.1.x) + Dubbo 2.7.3 + MyBatis / MyBatis-Plus 3.1~3.3 + Redis + Apollo + JUnit 4** 仓库（对应规则包 `guard_lib/packs/common/java_legacy_rules.py`）。
+> 适用范围：所有 **Java 8 + Spring Boot 2.1.x (Spring 5.1.x) + Dubbo 2.7.3 + MyBatis / MyBatis-Plus 3.1~3.3 + Redis + Apollo + JUnit 4** 仓库（对应规则包 `guard_lib/packs/languages/java/legacy_rules.py`）。
 
 ---
 

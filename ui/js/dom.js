@@ -127,8 +127,11 @@ export function repoBasename(repoPath) {
 }
 
 export function badgeForPack(pack) {
-  if (pack === "common") {
-    return h("span", { className: "badge badge-pack-common", text: "common" });
+  if (pack === "core" || pack === "common") {
+    return h("span", { className: "badge badge-pack-common", text: pack });
+  }
+  if (pack === "java") {
+    return h("span", { className: "badge badge-info", text: "java" });
   }
   if (pack === "team") {
     return h("span", { className: "badge badge-pack-team", text: "team" });

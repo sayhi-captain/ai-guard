@@ -20,8 +20,8 @@ _TS_FORMAT = "%Y-%m-%d %H:%M:%S"
 
 
 def get_prompts_dir() -> str:
-    """Resolve prompt storage directory (overridable via JAVA_GUARD_PROMPTS_DIR)."""
-    override = os.environ.get("JAVA_GUARD_PROMPTS_DIR", "").strip()
+    """Resolve prompt storage directory (overridable via AI_GUARD_PROMPTS_DIR)."""
+    override = os.environ.get("AI_GUARD_PROMPTS_DIR", "").strip()
     if override:
         return os.path.abspath(override)
     return os.path.join(get_audit_dir(), "prompts")

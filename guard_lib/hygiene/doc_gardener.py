@@ -28,7 +28,7 @@ from guard_lib.hygiene.critical_paths import glob_match_path
 
 _MD_LINK_RE = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
 _BACKTICK_RE = re.compile(r"`([^`\n]+)`")
-_MAP_DOC_NAMES: Set[str] = {"AGENTS.MD", "CLAUDE.MD", "GEMINI.MD"}
+_MAP_DOC_NAMES: Set[str] = {"AGENTS.MD", "CLAUDE.MD", "GEMINI.MD", "REVIEW.MD"}
 _PLAN_DOC_RE = re.compile(r"(?i)(?:^|/)(?:plan|design|rfc|spec|proposal)[-_a-z0-9]*\.md$")
 _CODE_EXTS: Set[str] = {
     ".java", ".xml", ".py", ".sh", ".bash", ".md", ".yml", ".yaml",

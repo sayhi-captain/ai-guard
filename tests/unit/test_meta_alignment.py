@@ -20,14 +20,15 @@ from guard_lib import BASE_DIR
 from guard_lib.packs import get_rule_catalog
 from guard_lib.packs.metadata import DESIGN_SIGNAL_METADATA, get_max_lsn_number, sync_rule_docs
 
-_RULE_ID_RE = re.compile(r"`((?:LEGACY|LESSON|AI-HYGIENE|DESIGN)-\d{3}[A-Z0-9-]*)`")
+_RULE_ID_RE = re.compile(r"`((?:LEGACY|LESSON|AI-HYGIENE|SECURITY|DESIGN)-\d{3}[A-Z0-9-]*)`")
 _LSN_RANGE_RE = re.compile(r"LSN-001\s*[~～-]\s*(?:LSN-)?0*(\d+)")
 _CLI_TOOLS = [
-    "java-guard",
+    "ai-guard",
     "guard-hygiene",
     "guard-review",
     "guard-audit",
     "guard-release",
+    "guard-ledger",
     "guard-prompts",
     "guard-ui",
     "guard-agent-hook",
@@ -129,9 +130,16 @@ class TestMetaAlignment(unittest.TestCase):
         """A3: Verify CLI --flags cited in README.md and AGENTS.md exist in tool --help outputs."""
         help_cache: Dict[str, str] = {}
         subcommands_by_tool = {
-            "java-guard": ["doctor", "ci"],
-            "guard-review": ["diff", "packet"],
+            "ai-guard": ["doctor", "ci"],
+            "guard-review": ["diff", "packet", "tests", "reset"],
             "guard-release": ["check", "snapshot", "rollback-plan"],
+            "guard-ledger": [
+                "branch", "freeze", "proc", "breaker",
+                ("branch", "register"), ("branch", "close"), ("branch", "list"), ("branch", "check"),
+                ("freeze", "add"), ("freeze", "thaw"), ("freeze", "list"),
+                ("proc", "register"), ("proc", "check"), ("proc", "clean"),
+                ("breaker", "status"), ("breaker", "reset"),
+            ],
             "guard-prompts": ["sync", "stats", "packet", "purge"],
         }
 
@@ -143,7 +151,8 @@ class TestMetaAlignment(unittest.TestCase):
             r = subprocess.run([bin_path, "--help"], capture_output=True, text=True)
             parts.append(r.stdout + "\n" + r.stderr)
             for sc in subcommands_by_tool.get(tool, []):
-                r2 = subprocess.run([bin_path, sc, "--help"], capture_output=True, text=True)
+                cmd = [bin_path] + (list(sc) if isinstance(sc, tuple) else [sc]) + ["--help"]
+                r2 = subprocess.run(cmd, capture_output=True, text=True)
                 parts.append(r2.stdout + "\n" + r2.stderr)
             help_cache[tool] = "\n".join(parts)
 

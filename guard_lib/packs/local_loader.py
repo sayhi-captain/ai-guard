@@ -2,9 +2,9 @@
 """
 Repository-Local Declarative Rule Pack Loader (E2)
 --------------------------------------------------
-Loads declarative JSON rule packs from `<repo>/.java-guard/packs/*.json`
+Loads declarative JSON rule packs from `<repo>/.ai-guard/packs/*.json`
 so each business repository can codify private lessons without editing
-`java-ai-guard` core code.
+`ai-guard` core code.
 """
 
 import json
@@ -57,7 +57,7 @@ def validate_local_rule(raw: Dict[str, Any]) -> Optional[str]:
 
 
 def load_repo_local_rules(repo_path: Optional[str]) -> List[Dict[str, Any]]:
-    """Load and compile declarative rules from `<repo>/.java-guard/packs/*.json`."""
+    """Load and compile declarative rules from `<repo>/.ai-guard/packs/*.json`."""
     if not repo_path:
         return []
     abs_repo = os.path.abspath(repo_path)

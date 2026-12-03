@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+AI Local Guard (ai-guard) v3.1
+------------------------------
+Thin CLI entrypoint backed by guard_lib.cli.ai_guard_cli.
+Supports layered separation of 'core' (language-agnostic), language packs (e.g. 'java'),
+'team' (internal), and repo-local declarative rule packs.
+"""
+
+import os
+import sys
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.realpath(__file__)), ".."))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
+
+from guard_lib.cli.ai_guard_cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

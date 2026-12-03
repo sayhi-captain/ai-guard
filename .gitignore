@@ -8,6 +8,6 @@ audit/archive/*.jsonl
 audit/prompts/
 .git_hooks_path_backup
 .env_backups/
-.java_guard_releases/
+.ai_guard_releases/
 .ruff_cache/
 .mypy_cache/

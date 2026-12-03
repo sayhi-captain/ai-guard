@@ -10,8 +10,8 @@ import {
 
 function buildRuleDetailNodes(ctx, rule, { inDrawer = false } = {}) {
   const m = rule.metrics || {};
-  const packFlag = rule.pack === "common" ? " --packs common" : "";
-  const cliCmd = `java-guard --dir .${packFlag}`;
+  const packFlag = rule.pack ? ` --packs ${rule.pack}` : "";
+  const cliCmd = `ai-guard --dir .${packFlag}`;
   const totalDev = (m.intercepts || 0) + (m.dev_bypasses || 0);
   const meterCls =
     m.status_code === "frozen_bypass"
@@ -168,7 +168,8 @@ export async function renderRulesView(root, ctx) {
 
   clearEl(root);
 
-  const commonCount = allRules.filter((r) => r.pack === "common").length;
+  const coreCount = allRules.filter((r) => r.pack === "core").length;
+  const javaCount = allRules.filter((r) => r.pack === "java").length;
   const teamCount = allRules.filter((r) => r.pack === "team").length;
   const frozenCount = allRules.filter((r) => r.is_frozen).length;
   const unsupCount = allRules.filter((r) => r.is_unsuppressible).length;
@@ -186,14 +187,14 @@ export async function renderRulesView(root, ctx) {
         h("h1", { className: "page-title", text: "活规则资产库" }),
         h("p", {
           className: "page-subtitle",
-          text: "打通静态规则规范 (common vs team) 与真实审计命中率 · 点击 KPI 或使用 ↑/↓ 键快速浏览规则详情",
+          text: "打通静态规则规范 (core / java / team) 与真实审计命中率 · 点击 KPI 或使用 ↑/↓ 键快速浏览规则详情",
         })
       ),
       h("button", {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        text: "复制 CLI: java-guard --list-packs",
-        onClick: () => copyText("java-guard --list-packs", "分包命令"),
+        text: "复制 CLI: ai-guard --list-packs",
+        onClick: () => copyText("ai-guard --list-packs", "分包命令"),
       })
     )
   );
@@ -204,7 +205,7 @@ export async function renderRulesView(root, ctx) {
     { type: "button", className: "kpi-card kpi-card-clickable kpi-card-active" },
     h("div", { className: "kpi-label", text: "当前可见规则" }),
     h("div", { className: "kpi-value", text: String(allRules.length) }),
-    h("div", { className: "kpi-meta", text: `common ${commonCount} · team ${teamCount}` })
+    h("div", { className: "kpi-meta", text: `core ${coreCount} · java ${javaCount} · team ${teamCount}` })
   );
   const kpiFrozen = h(
     "button",

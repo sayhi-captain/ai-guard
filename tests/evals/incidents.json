@@ -1,0 +1,89 @@
+{
+  "name": "ai-guard-core-incidents-eval",
+  "version": "1.0",
+  "description": "Desensitized incident/revert slices (recall) and known-clean Java 8 production baselines (FP guardrail).",
+  "positive_cases": [
+    {
+      "id": "INC-LSN003-LOCK",
+      "title": "显式数据库悲观锁 (FOR UPDATE) 引发锁等待雪崩",
+      "file_name": "src/main/resources/mapper/AccountMapper.xml",
+      "expected_rules": ["LESSON-003-009-LOCK-BAN"],
+      "code": "<mapper namespace=\"com.acme.AccountMapper\">\n  <select id=\"lockAccount\" resultType=\"Account\">\n    SELECT id, balance FROM account WHERE id = #{id} FOR UPDATE\n  </select>\n</mapper>\n"
+    },
+    {
+      "id": "INC-LSN005-TZ",
+      "title": "epoch 毫秒时间戳直接加 8 小时破坏契约",
+      "file_name": "src/main/java/com/acme/CallCallbackService.java",
+      "expected_rules": ["LESSON-005-TIMEZONE-OVERWRITE"],
+      "code": "public class CallCallbackService {\n  public long shift() {\n    return System.currentTimeMillis() + 8 * 3600 * 1000L;\n  }\n}\n"
+    },
+    {
+      "id": "INC-LSN006-VALID",
+      "title": "以 hasDialed 豁免有效期检查导致过期重拨",
+      "file_name": "src/main/java/com/acme/DialGuardService.java",
+      "expected_rules": ["LESSON-006-STATE-GUARD"],
+      "code": "public class DialGuardService {\n  public boolean allow(boolean isValid, boolean hasDialed) {\n    return hasDialed || isValid;\n  }\n}\n"
+    },
+    {
+      "id": "INC-LEGACY-TX-ISO",
+      "title": "@Transactional 擅自指定隔离级别",
+      "file_name": "src/main/java/com/acme/OrderService.java",
+      "expected_rules": ["LEGACY-015-TX-ISOLATION"],
+      "code": "import org.springframework.transaction.annotation.Isolation;\nimport org.springframework.transaction.annotation.Transactional;\npublic class OrderService {\n  @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)\n  public void save() {}\n}\n"
+    },
+    {
+      "id": "INC-LEGACY-JAVA11",
+      "title": "Java 8 项目混入 var 与 List.of",
+      "file_name": "src/main/java/com/acme/TagService.java",
+      "expected_rules": ["LEGACY-001-SYNTAX"],
+      "code": "import java.util.List;\npublic class TagService {\n  public List<String> tags() {\n    var items = List.of(\"a\", \"b\");\n    return items;\n  }\n}\n"
+    },
+    {
+      "id": "INC-SEC-001-KEY",
+      "title": "业务代码硬编码阿里云 AccessKey",
+      "file_name": "src/main/java/com/acme/OssClientConfig.java",
+      "expected_rules": ["SECURITY-001-HARDCODED-SECRET"],
+      "code": "public class OssClientConfig {\n  private static final String AK = \"LTAI5t9876543210abcd\";\n}\n"
+    },
+    {
+      "id": "INC-SEC-002-DESER",
+      "title": "开启 Fastjson 全局 AutoType 反序列化风险",
+      "file_name": "src/main/java/com/acme/JsonInitConfig.java",
+      "expected_rules": ["SECURITY-002-UNSAFE-DESERIALIZATION"],
+      "code": "import com.alibaba.fastjson.parser.ParserConfig;\npublic class JsonInitConfig {\n  public void init() {\n    ParserConfig.getGlobalInstance().setAutoTypeSupport(true);\n  }\n}\n"
+    },
+    {
+      "id": "INC-SEC-003-SPEL",
+      "title": "SpEL 解析搭配 StandardEvaluationContext 存在注入风险",
+      "file_name": "src/main/java/com/acme/RuleEvalService.java",
+      "expected_rules": ["SECURITY-003-SPEL-INJECTION"],
+      "code": "import org.springframework.expression.spel.standard.SpelExpressionParser;\nimport org.springframework.expression.spel.support.StandardEvaluationContext;\npublic class RuleEvalService {\n  public Object eval(String expr, Object root) {\n    SpelExpressionParser parser = new SpelExpressionParser();\n    StandardEvaluationContext ctx = new StandardEvaluationContext(root);\n    return parser.parseExpression(expr).getValue(ctx);\n  }\n}\n"
+    }
+  ],
+  "clean_cases": [
+    {
+      "id": "CLEAN-JAVA8-SERVICE",
+      "title": "标准 Java 8 业务服务（字段 @Value、显式 rollbackFor、StringUtils.isBlank）",
+      "file_name": "src/main/java/com/acme/BillingService.java",
+      "code": "import java.util.Collections;\nimport java.util.List;\nimport org.apache.commons.lang3.StringUtils;\nimport org.springframework.beans.factory.annotation.Value;\nimport org.springframework.transaction.annotation.Transactional;\npublic class BillingService {\n  @Value(\"${billing.enabled:false}\")\n  private boolean enabled;\n  @Transactional(rollbackFor = Exception.class)\n  public List<String> listActive(String tenantId) {\n    if (!enabled || StringUtils.isBlank(tenantId)) {\n      return Collections.emptyList();\n    }\n    return Collections.singletonList(tenantId);\n  }\n}\n"
+    },
+    {
+      "id": "CLEAN-SPEL-SIMPLE",
+      "title": "安全使用 SimpleEvaluationContext 解析只读 SpEL",
+      "file_name": "src/main/java/com/acme/SafeRuleEvalService.java",
+      "code": "import org.springframework.expression.spel.standard.SpelExpressionParser;\nimport org.springframework.expression.spel.support.SimpleEvaluationContext;\npublic class SafeRuleEvalService {\n  public Object eval(String expr, Object root) {\n    SpelExpressionParser parser = new SpelExpressionParser();\n    SimpleEvaluationContext ctx = SimpleEvaluationContext.forReadOnlyDataBinding().withRootObject(root).build();\n    return parser.parseExpression(expr).getValue(ctx);\n  }\n}\n"
+    },
+    {
+      "id": "CLEAN-CONFIG-PLACEHOLDER",
+      "title": "Spring/Apollo 占位符注入密钥配置",
+      "file_name": "src/main/java/com/acme/OssProperties.java",
+      "code": "import org.springframework.beans.factory.annotation.Value;\npublic class OssProperties {\n  @Value(\"${oss.accessKeySecret}\")\n  private String accessKeySecret;\n  private static final String DOC_SAMPLE = \"your_access_key_placeholder\";\n}\n"
+    },
+    {
+      "id": "CLEAN-JUNIT4-TEST",
+      "title": "合规 JUnit 4 业务逻辑单测",
+      "file_name": "src/test/java/com/acme/BillingServiceTest.java",
+      "code": "import org.junit.Assert;\nimport org.junit.Test;\npublic class BillingServiceTest {\n  @Test\n  public void returnsEmptyWhenTenantBlank() {\n    BillingService svc = new BillingService();\n    Assert.assertTrue(svc.listActive(\" \").isEmpty());\n  }\n}\n"
+    }
+  ]
+}

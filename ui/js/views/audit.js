@@ -819,7 +819,8 @@ export async function renderAuditView(root, ctx) {
     "select",
     { className: "control-select" },
     h("option", { value: "team", text: "team (团队)" }),
-    h("option", { value: "common", text: "common (公共)" })
+    h("option", { value: "core", text: "core (全语言核心)" }),
+    h("option", { value: "java", text: "java (Java 语言包)" })
   );
   const summaryInput = h("input", {
     type: "text",

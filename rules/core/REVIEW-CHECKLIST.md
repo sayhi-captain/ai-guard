@@ -28,6 +28,6 @@
 - [ ] 是否通过 `@Ignore`、`Assume.assumeTrue(false)`、首行 `return;` 或注释 `@Test` 掩盖失败？
 
 ## 5. 技术年代与安全红线复核
-- [ ] 是否已通过 `java-guard --staged` 检查？
+- [ ] 是否已通过 `ai-guard --staged` 检查？
 - [ ] 是否存在人工补充的逻辑踩坑？若有且重复出现 **≥ 2 次**，执行：
   `guard-audit --record-lesson "<tag>" "<摘要>" --scope common|team`

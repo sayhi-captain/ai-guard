@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-Java AI Local Guard CLI implementation (v3.1)
+AI Local Guard CLI implementation (v3.1)
 ---------------------------------------------
-Separated from `bin/java-guard` so CLI flows, CI diff mode, and SARIF/JSON
+Separated from `bin/ai-guard` so CLI flows, CI diff mode, and SARIF/JSON
 formatting are directly unit-testable.
 """
 
@@ -71,10 +71,12 @@ def _print_packs(fmt: str = "text", repo_path: Optional[str] = None) -> int:
         return 0
 
     print("======================================================================")
-    print(f"  📦 Java AI Local Guard v{VERSION} 规则包清单 (公共 vs 团队独有)")
+    print(f"  📦 AI Local Guard v{VERSION} 规则包清单 (全语言核心 / 语言专项 / 团队独有)")
     print("======================================================================")
     for p in packs:
         scope_map = {
+            "core": "全语言核心 [core]",
+            "language": "语言专项 [language]",
             "public": "公共通用 [public]",
             "team": "团队独有 [team]",
             "local": "仓库本地 [local]",
@@ -84,12 +86,12 @@ def _print_packs(fmt: str = "text", repo_path: Optional[str] = None) -> int:
         print(f"  说明: {p['description']}")
         for rid in p["rule_ids"] + p["branch_rules"]:
             print(f"    - {rid}")
-    print("\n用法示例: java-guard --packs common --dir .  或  JAVA_GUARD_PACKS=common,team")
+    print("\n用法示例: ai-guard --packs core --dir .  或  AI_GUARD_PACKS=core,java,team")
     return 0
 
 
 def run_doctor(fmt: str = "text") -> int:
-    """检查 java-guard 运行环境、分包加载与健康度"""
+    """检查 ai-guard 运行环境、分包加载与健康度"""
     report = collect_doctor_status()
     if fmt == "json":
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -158,15 +160,15 @@ def _split_blocking(
 
 
 def run_ci_subcommand(argv: List[str]) -> int:
-    """CI/MR diff gate: `java-guard ci --base <ref> [--head HEAD] [--format text|json|sarif]`."""
+    """CI/MR diff gate: `ai-guard ci --base <ref> [--head HEAD] [--format text|json|sarif]`."""
     ci_parser = argparse.ArgumentParser(
-        prog="java-guard ci",
-        description=f"Java AI Local Guard v{VERSION} CI / MR 兜底扫描门禁",
+        prog="ai-guard ci",
+        description=f"AI Local Guard v{VERSION} CI / MR 兜底扫描门禁",
     )
     ci_parser.add_argument("--base", type=str, required=True, help="对比基准分支或提交 (如 origin/main, HEAD~1)")
     ci_parser.add_argument("--head", type=str, default="HEAD", help="目标提交 (默认 HEAD)")
     ci_parser.add_argument("--dir", type=str, default=".", help="目标 Git 仓库路径 (默认当前目录)")
-    ci_parser.add_argument("--packs", type=str, default=None, help="启用规则包 (common,team)")
+    ci_parser.add_argument("--packs", type=str, default=None, help="启用规则包 (core,java,team；支持别名 common)")
     ci_parser.add_argument(
         "--format",
         choices=["text", "json", "sarif"],
@@ -177,18 +179,17 @@ def run_ci_subcommand(argv: List[str]) -> int:
     ci_parser.add_argument("--no-ignore", action="store_true", help="忽略 .guardignore 规则")
     args = ci_parser.parse_args(argv)
 
-    try:
-        enabled_packs = parse_pack_selection(args.packs)
-    except ValueError as exc:
-        print(f"{COLOR_RED}[java-guard ci 参数错误]{COLOR_RESET} {exc}", file=sys.stderr)
-        return 2
-
     target_repo = os.path.abspath(args.dir)
     if not os.path.isdir(target_repo):
-        print(f"{COLOR_RED}[java-guard ci 错误]{COLOR_RESET} 目录不存在: {target_repo}", file=sys.stderr)
+        print(f"{COLOR_RED}[ai-guard ci 错误]{COLOR_RESET} 目录不存在: {target_repo}", file=sys.stderr)
         return 2
 
     git_ctx = get_git_context(target_repo)
+    try:
+        enabled_packs = parse_pack_selection(args.packs, repo_path=git_ctx["repo_path"])
+    except ValueError as exc:
+        print(f"{COLOR_RED}[ai-guard ci 参数错误]{COLOR_RESET} {exc}", file=sys.stderr)
+        return 2
     ignore_patterns = [] if args.no_ignore else load_guardignore(git_ctx["repo_path"])
 
     try:
@@ -200,7 +201,7 @@ def run_ci_subcommand(argv: List[str]) -> int:
             enabled_packs=enabled_packs,
         )
     except RuntimeError as exc:
-        print(f"{COLOR_RED}[java-guard ci 错误]{COLOR_RESET} {exc}", file=sys.stderr)
+        print(f"{COLOR_RED}[ai-guard ci 错误]{COLOR_RESET} {exc}", file=sys.stderr)
         return 2
 
     blocking, warns = _split_blocking(violations, strict=args.strict)
@@ -229,7 +230,7 @@ def run_ci_subcommand(argv: List[str]) -> int:
             f"\n{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}"
         )
         print(
-            f"{COLOR_RED}{COLOR_BOLD}  🚫 [java-guard ci] MR/PR 门禁阻断 ({args.base}..{args.head})！"
+            f"{COLOR_RED}{COLOR_BOLD}  🚫 [ai-guard ci] MR/PR 门禁阻断 ({args.base}..{args.head})！"
             f"检测到 {len(blocking)} 处阻断项"
             + (f"及 {len(warns)} 处告警" if warns else "")
             + f"{COLOR_RESET}"
@@ -243,14 +244,14 @@ def run_ci_subcommand(argv: List[str]) -> int:
 
     if warns:
         print(
-            f"\n{COLOR_YELLOW}{COLOR_BOLD}⚠️  [java-guard ci] ({args.base}..{args.head}) 检测到 {len(warns)} 处 WARN 告警 (非阻断):{COLOR_RESET}\n"
+            f"\n{COLOR_YELLOW}{COLOR_BOLD}⚠️  [ai-guard ci] ({args.base}..{args.head}) 检测到 {len(warns)} 处 WARN 告警 (非阻断):{COLOR_RESET}\n"
         )
         for v in warns:
             print(v)
         return 0
 
     print(
-        f"{COLOR_GREEN}✅ [java-guard ci] MR/PR 门禁通过 ({args.base}..{args.head}，共检查 {len(changed_files)} 个变更文件)。{COLOR_RESET}"
+        f"{COLOR_GREEN}✅ [ai-guard ci] MR/PR 门禁通过 ({args.base}..{args.head}，共检查 {len(changed_files)} 个变更文件)。{COLOR_RESET}"
     )
     return 0
 
@@ -272,7 +273,7 @@ def _handle_commit_mode(
             _emit_structured_output(args.format, [], [], [], enabled_packs, repo_path=git_ctx["repo_path"])
         else:
             print(
-                f"{COLOR_CYAN}ℹ️  [java-guard] 检测到合并提交 ({args.commit})，跳过非本分支合并代码的拦截检查。{COLOR_RESET}",
+                f"{COLOR_CYAN}ℹ️  [ai-guard] 检测到合并提交 ({args.commit})，跳过非本分支合并代码的拦截检查。{COLOR_RESET}",
                 file=sys.stderr,
             )
         return 0
@@ -297,7 +298,7 @@ def _handle_commit_mode(
 
     raw_errors = [v for v in commit_violations if v.severity == "ERROR"]
     upgraded_warns = [v for v in commit_violations if v.severity != "ERROR" and v.strict_upgrade]
-    confirm_warn = os.environ.get("JAVA_GUARD_CONFIRM_WARN") == "1"
+    confirm_warn = os.environ.get("AI_GUARD_CONFIRM_WARN") == "1"
 
     if args.strict and confirm_warn and not raw_errors and upgraded_warns:
         if should_audit:
@@ -313,7 +314,7 @@ def _handle_commit_mode(
             )
         else:
             print(
-                f"{COLOR_YELLOW}[java-guard] ✅ 检测到人工确认 (JAVA_GUARD_CONFIRM_WARN=1): 已放行 {len(upgraded_warns)} 处 WARN 告警并记录至 audit/bypasses.jsonl。{COLOR_RESET}"
+                f"{COLOR_YELLOW}[ai-guard] ✅ 检测到人工确认 (AI_GUARD_CONFIRM_WARN=1): 已放行 {len(upgraded_warns)} 处 WARN 告警并记录至 audit/bypasses.jsonl。{COLOR_RESET}"
             )
         return 0
 
@@ -337,7 +338,7 @@ def _handle_commit_mode(
                     f"\n{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}"
                 )
                 print(
-                    f"{COLOR_RED}{COLOR_BOLD}  🚫 [java-guard] 安全红线拦截！提交 ({args.commit}) 检测到 {len(blocking)} 处红线违规"
+                    f"{COLOR_RED}{COLOR_BOLD}  🚫 [ai-guard] 安全红线拦截！提交 ({args.commit}) 检测到 {len(blocking)} 处红线违规"
                     + (f"及 {len(warns)} 处规范告警" if warns else "")
                     + f"{COLOR_RESET}"
                 )
@@ -357,7 +358,7 @@ def _handle_commit_mode(
                     f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
                 )
                 print(
-                    f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [java-guard 规范告警] 提交 ({args.commit}) 检测到 {len(warns)} 处代码规范建议告警 (已放行){COLOR_RESET}"
+                    f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [ai-guard 规范告警] 提交 ({args.commit}) 检测到 {len(warns)} 处代码规范建议告警 (已放行){COLOR_RESET}"
                 )
                 print(
                     f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -386,7 +387,7 @@ def _handle_commit_mode(
                 f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
             )
             print(
-                f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [java-guard 补偿审计告警] 检测到当前提交 ({args.commit}) 含有红线或告警代码！{COLOR_RESET}"
+                f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [ai-guard 补偿审计告警] 检测到当前提交 ({args.commit}) 含有红线或告警代码！{COLOR_RESET}"
             )
             print(
                 f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
@@ -418,7 +419,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     raw_argv = list(sys.argv[1:] if argv is None else argv)
 
     if raw_argv and raw_argv[0] == "doctor":
-        doc_parser = argparse.ArgumentParser(description=f"Java AI Local Guard v{VERSION} doctor")
+        doc_parser = argparse.ArgumentParser(description=f"AI Local Guard v{VERSION} doctor")
         doc_parser.add_argument("--json", action="store_true", help="输出 JSON 格式诊断结果")
         doc_parser.add_argument("--format", choices=["text", "json"], default="text", help="输出格式 (默认 text)")
         doc_args = doc_parser.parse_args(raw_argv[1:])
@@ -429,15 +430,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_ci_subcommand(raw_argv[1:])
 
     parser = argparse.ArgumentParser(
-        description=f"Java AI Local Guard v{VERSION} - 遗留架构与故障防御拦截器"
+        description=f"AI Local Guard v{VERSION} - 全语言 AI 编程治理与质量防御拦截器"
     )
     parser.add_argument("--staged", action="store_true", help="扫描 Git 暂存区 (pre-commit 模式)")
     parser.add_argument("--commit", type=str, help="扫描指定 commit (用于 post-commit 补偿审计防范 --no-verify)")
     parser.add_argument("--file", type=str, help="扫描单个文件")
     parser.add_argument("--dir", type=str, help="扫描整个项目目录")
     parser.add_argument("--branch", type=str, help="指定当前 Git 分支名 (用于测试与覆盖检测)")
-    parser.add_argument("--packs", type=str, help="启用指定规则包 (逗号分隔: common,team；默认全部启用)")
-    parser.add_argument("--list-packs", action="store_true", help="列出所有公共/团队规则包及规则详情")
+    parser.add_argument("--packs", type=str, help="启用指定规则包 (逗号分隔: core,java,team 或别名 common；默认全部启用)")
+    parser.add_argument("--list-packs", action="store_true", help="列出所有核心/语言/团队规则包及规则详情")
     parser.add_argument(
         "--format",
         choices=["text", "json", "sarif"],
@@ -449,7 +450,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--no-ignore", action="store_true", help="忽略 .guardignore 配置文件")
     parser.add_argument("--strict", action="store_true", help="严格模式: 将 WARN 级别告警同样视为 ERROR 进行阻断")
     parser.add_argument("--fail-on-error", action="store_true", help="commit 模式仅在存在 ERROR 红线时返回非 0 阻断，WARN 仅告警放行")
-    parser.add_argument("--doctor", action="store_true", help="诊断 java-guard 运行环境与配置健康度")
+    parser.add_argument("--doctor", action="store_true", help="诊断 ai-guard 运行环境与配置健康度")
     args = parser.parse_args(raw_argv)
 
     if args.doctor:
@@ -457,12 +458,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if args.list_packs:
         return _print_packs("json" if args.format == "json" else "text", repo_path=args.dir or os.getcwd())
-
-    try:
-        enabled_packs = parse_pack_selection(args.packs)
-    except ValueError as e:
-        print(f"{COLOR_RED}[java-guard 参数错误]{COLOR_RESET} {e}", file=sys.stderr)
-        return 2
 
     target_repo = os.getcwd()
     if args.dir:
@@ -474,6 +469,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.branch:
         git_ctx = dict(git_ctx)
         git_ctx["branch"] = args.branch
+
+    try:
+        enabled_packs = parse_pack_selection(args.packs, repo_path=git_ctx["repo_path"])
+    except ValueError as e:
+        print(f"{COLOR_RED}[ai-guard 参数错误]{COLOR_RESET} {e}", file=sys.stderr)
+        return 2
 
     ignore_patterns = [] if args.no_ignore else load_guardignore(git_ctx["repo_path"])
     is_hook_mode = args.staged or bool(args.commit)
@@ -493,7 +494,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if not is_tty and os.environ.get("SKIP_GUARD_FORCE") != "1":
             print(
-                f"\n{COLOR_RED}{COLOR_BOLD}🚫 [java-guard 安全阻断] 拒绝绕过: 检测到非交互终端环境。AI Agent 严禁自行关闭防护！{COLOR_RESET}",
+                f"\n{COLOR_RED}{COLOR_BOLD}🚫 [ai-guard 安全阻断] 拒绝绕过: 检测到非交互终端环境。AI Agent 严禁自行关闭防护！{COLOR_RESET}",
                 file=sys.stderr,
             )
             print(
@@ -515,7 +516,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _emit_structured_output(args.format, [], [], [], enabled_packs, repo_path=git_ctx["repo_path"])
             else:
                 print(
-                    f"{COLOR_CYAN}ℹ️  [java-guard] 检测到正在解决冲突/分支集成 ({conflict_state})，跳过代码拦截检查。{COLOR_RESET}",
+                    f"{COLOR_CYAN}ℹ️  [ai-guard] 检测到正在解决冲突/分支集成 ({conflict_state})，跳过代码拦截检查。{COLOR_RESET}",
                     file=sys.stderr,
                 )
             return 0
@@ -561,7 +562,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     _emit_structured_output(args.format, [], [], [], enabled_packs, repo_path=git_ctx["repo_path"])
                 else:
                     print(
-                        f"{COLOR_CYAN}ℹ️  [java-guard] 检测到正在解决冲突/分支集成 ({conflict_state})，跳过代码拦截检查。{COLOR_RESET}",
+                        f"{COLOR_CYAN}ℹ️  [ai-guard] 检测到正在解决冲突/分支集成 ({conflict_state})，跳过代码拦截检查。{COLOR_RESET}",
                         file=sys.stderr,
                     )
                 return 0
@@ -609,15 +610,15 @@ def main(argv: Optional[List[str]] = None) -> int:
                     repo_path=git_ctx["repo_path"],
                 )
             print(
-                f"{COLOR_YELLOW}[java-guard] 检测到 SKIP_GUARD=1: 已放行提交，并记录了 {len(violations)} 处违规数据到 audit/bypasses.jsonl 供后续巡检。{COLOR_RESET}"
+                f"{COLOR_YELLOW}[ai-guard] 检测到 SKIP_GUARD=1: 已放行提交，并记录了 {len(violations)} 处违规数据到 audit/bypasses.jsonl 供后续巡检。{COLOR_RESET}"
             )
         else:
-            print(f"{COLOR_YELLOW}[java-guard] 检测到 SKIP_GUARD=1: 当前代码无违规，正常放行。{COLOR_RESET}")
+            print(f"{COLOR_YELLOW}[ai-guard] 检测到 SKIP_GUARD=1: 当前代码无违规，正常放行。{COLOR_RESET}")
         return 0
 
     raw_errors = [v for v in violations if v.severity == "ERROR"]
     upgraded_warns = [v for v in violations if v.severity != "ERROR" and v.strict_upgrade]
-    confirm_warn = os.environ.get("JAVA_GUARD_CONFIRM_WARN") == "1"
+    confirm_warn = os.environ.get("AI_GUARD_CONFIRM_WARN") == "1"
 
     if args.strict and confirm_warn and not raw_errors and upgraded_warns:
         if should_audit:
@@ -633,7 +634,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
         else:
             print(
-                f"{COLOR_YELLOW}[java-guard] ✅ 检测到人工确认 (JAVA_GUARD_CONFIRM_WARN=1): 已放行 {len(upgraded_warns)} 处 WARN 告警并记录至 audit/bypasses.jsonl（ERROR 红线不可通过此方式放行）。{COLOR_RESET}"
+                f"{COLOR_YELLOW}[ai-guard] ✅ 检测到人工确认 (AI_GUARD_CONFIRM_WARN=1): 已放行 {len(upgraded_warns)} 处 WARN 告警并记录至 audit/bypasses.jsonl（ERROR 红线不可通过此方式放行）。{COLOR_RESET}"
             )
         return 0
 
@@ -653,7 +654,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
             )
             print(
-                f"{COLOR_YELLOW}{COLOR_BOLD}  🚫 [java-guard] WARN 告警硬阻断（需修复或经人为确认后提交）！检测到 {len(error_violations)} 处规范/质量告警{COLOR_RESET}"
+                f"{COLOR_YELLOW}{COLOR_BOLD}  🚫 [ai-guard] WARN 告警硬阻断（需修复或经人为确认后提交）！检测到 {len(error_violations)} 处规范/质量告警{COLOR_RESET}"
             )
             print(
                 f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -663,14 +664,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"{COLOR_YELLOW}💡 开发者处置指引:{COLOR_RESET}")
             print("  1. 优先就地修复上述告警（如精简无意义单测、补充 rollbackFor、复用 EnvUtil）；")
             print("  2. 若确需保留，必须先向开发者完整展示上述告警明细并获人工明确确认，随后执行:")
-            print("     JAVA_GUARD_CONFIRM_WARN=1 git commit ...  （或使用行级 // guard:ignore <RULE>: <原因>）\n")
+            print("     AI_GUARD_CONFIRM_WARN=1 git commit ...  （或使用行级 // guard:ignore <RULE>: <原因>）\n")
             return 1
 
         print(
             f"\n{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}"
         )
         print(
-            f"{COLOR_RED}{COLOR_BOLD}  🚫 [java-guard] 安全红线已拦截！检测到 {len(error_violations)} 处红线违规"
+            f"{COLOR_RED}{COLOR_BOLD}  🚫 [ai-guard] 安全红线已拦截！检测到 {len(error_violations)} 处红线违规"
             + (f"及 {len(warn_violations)} 处规范告警" if warn_violations else "")
             + f"{COLOR_RESET}"
         )
@@ -692,7 +693,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
         )
         print(
-            f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [java-guard 规范告警] 检测到 {len(warn_violations)} 处代码规范建议告警 (已放行提交){COLOR_RESET}"
+            f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [ai-guard 规范告警] 检测到 {len(warn_violations)} 处代码规范建议告警 (已放行提交){COLOR_RESET}"
         )
         print(
             f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -702,5 +703,5 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if not args.staged:
-        print(f"{COLOR_GREEN}✅ [java-guard] 检查完毕，未发现违规或历史故障隐患代码。{COLOR_RESET}")
+        print(f"{COLOR_GREEN}✅ [ai-guard] 检查完毕，未发现违规或历史故障隐患代码。{COLOR_RESET}")
     return 0

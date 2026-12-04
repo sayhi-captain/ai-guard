@@ -17,6 +17,7 @@ ALLOW_TEST_REDUCTION=0
 VERIFY_MODE="compile"   # compile | changed-tests | full
 FULL_REPO_VERIFY=0
 SINCE_REF=""
+EXPLICIT_TESTS=""
 GUARD_ROOT="$(python3 -c 'import os,sys; print(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))' "$0" 2>/dev/null || (cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd))"
 
 while [ $# -gt 0 ]; do
@@ -31,6 +32,37 @@ while [ $# -gt 0 ]; do
             ;;
         --changed-tests)
             VERIFY_MODE="changed-tests"
+            shift
+            ;;
+        --tests)
+            if [ $# -lt 2 ] || [ -z "$2" ]; then
+                echo "❌ [agent-verify 参数错误] --tests 需要提供测试类名或路径（逗号分隔）。" >&2
+                exit 2
+            fi
+            if [ -n "$EXPLICIT_TESTS" ]; then
+                EXPLICIT_TESTS="${EXPLICIT_TESTS},$2"
+            else
+                EXPLICIT_TESTS="$2"
+            fi
+            if [ "$VERIFY_MODE" = "compile" ]; then
+                VERIFY_MODE="changed-tests"
+            fi
+            shift 2
+            ;;
+        --tests=*)
+            _tval="${1#--tests=}"
+            if [ -z "$_tval" ]; then
+                echo "❌ [agent-verify 参数错误] --tests 需要提供测试类名或路径（逗号分隔）。" >&2
+                exit 2
+            fi
+            if [ -n "$EXPLICIT_TESTS" ]; then
+                EXPLICIT_TESTS="${EXPLICIT_TESTS},${_tval}"
+            else
+                EXPLICIT_TESTS="$_tval"
+            fi
+            if [ "$VERIFY_MODE" = "compile" ]; then
+                VERIFY_MODE="changed-tests"
+            fi
             shift
             ;;
         --run-tests)
@@ -51,12 +83,13 @@ while [ $# -gt 0 ]; do
             shift 2
             ;;
         --help|-h)
-            echo "用法: agent-verify [--allow-jdk-mismatch | --allow-modern-jdk] [--allow-test-reduction] [--since <ref>] [--changed-tests | --run-tests | --full-verify]"
+            echo "用法: agent-verify [--allow-jdk-mismatch | --allow-modern-jdk] [--allow-test-reduction] [--since <ref>] [--tests <ClassA,ClassB>] [--changed-tests | --run-tests | --full-verify]"
             echo "  --allow-jdk-mismatch    允许使用与项目声明版本不一致的本地 JDK 执行验证 (兼容 --allow-modern-jdk)"
             echo "  --allow-modern-jdk      --allow-jdk-mismatch 的向后兼容别名"
             echo "  --allow-test-reduction  开发者确认合理测试重构后放行测试数量/断言减少检查"
             echo "  --since <ref>           对比指定 Git 基准 (如 origin/main) 计算变动文件"
-            echo "  --changed-tests         仅运行与 Git 变动文件匹配的单元测试 (分层测试，推荐局部开发使用)"
+            echo "  --tests <spec>          显式指定定向单测类名/文件（逗号分隔，自动签发 ran_tests=true 凭证）"
+            echo "  --changed-tests         仅运行与 Git 变动文件匹配的单元测试 (支持大类 diff 符号收敛与框架分批)"
             echo "  --run-tests             执行变动模块/项目单元测试"
             echo "  --full-verify           执行全量回归验证 (发版前使用)"
             echo ""
@@ -195,6 +228,10 @@ export ALLOW_FULL_TEST=1
 VALID_MODULES=()
 TEST_CLASSES_CSV=""
 TEST_FILES_CSV=""
+MIXED_FRAMEWORKS=0
+TEST_BATCHES_SPEC=""
+FALLBACK_MODE=""
+SKIPPED_BROKEN_TESTS_CSV=""
 VERIFY_STATUS=0
 RAN_TESTS=0
 VERIFY_SOURCE="auto"
@@ -335,47 +372,81 @@ _collect_java_modules_and_tests() {
         done
     done
 
-    if [ -n "$CHANGED_FILES" ]; then
+    local mod_csv=""
+    if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+        mod_csv=$(IFS=, ; echo "${VALID_MODULES[*]}")
+    fi
+
+    local sel_json=""
+    if [ -n "$EXPLICIT_TESTS" ]; then
+        sel_json=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m guard_lib.core.verify_selector \
+            --repo "." \
+            --mode explicit \
+            --modules "$mod_csv" \
+            --tests "$EXPLICIT_TESTS" \
+            --build-marker "$build_marker" 2>/dev/null)
+    elif [ -n "$CHANGED_FILES" ]; then
+        sel_json=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m guard_lib.core.verify_selector \
+            --repo "." \
+            --mode auto \
+            --modules "$mod_csv" \
+            --since "$SINCE_REF" <<< "$CHANGED_FILES" 2>/dev/null)
+    fi
+
+    if [ -n "$sel_json" ]; then
         MATCHED_META=$(python3 -c '
-import os, sys
+import json, sys
+data = json.loads(sys.stdin.read() or "{}")
+print(",".join(data.get("test_classes") or []))
+print(",".join(data.get("test_files") or []))
+print(",".join(data.get("modules") or []))
+print("1" if data.get("mixed_frameworks") else "0")
+batches = []
+for b in (data.get("batches") or []):
+    cls_list = b.get("classes") or []
+    if cls_list:
+        fw = b.get("framework") or "unknown"
+        batches.append(fw + ":" + ",".join(cls_list))
+print("|".join(batches))
+for note in (data.get("notes") or []):
+    print(note)
+' <<< "$sel_json" 2>/dev/null)
 
-changed = [line.strip() for line in sys.stdin if line.strip().endswith(".java")]
-modules = sys.argv[1:]
-matched_classes = set()
-matched_files = set()
-
-search_roots = modules if modules else ["."]
-for f in changed:
-    norm_f = f.replace("\\", "/").lstrip("./")
-    base = os.path.basename(norm_f)
-    stem = base[:-5]
-    if stem.endswith(("Test", "Tests", "IT")):
-        matched_classes.add(stem)
-        matched_files.add(norm_f)
-        continue
-    for root in search_roots:
-        test_dir = os.path.join(root, "src", "test", "java")
-        if not os.path.isdir(test_dir):
-            continue
-        for dp, _dns, fns in os.walk(test_dir):
-            for fn in fns:
-                if not fn.endswith(".java"):
-                    continue
-                tstem = fn[:-5]
-                if tstem.endswith(("Test", "Tests", "IT")) and stem in tstem:
-                    matched_classes.add(tstem)
-                    rel = os.path.relpath(os.path.join(dp, fn), ".").replace("\\", "/")
-                    matched_files.add(rel)
-
-print(",".join(sorted(matched_classes)))
-print(",".join(sorted(matched_files)))
-' "${VALID_MODULES[@]}" <<< "$CHANGED_FILES" 2>/dev/null)
         TEST_CLASSES_CSV=$(printf '%s\n' "$MATCHED_META" | sed -n '1p')
         TEST_FILES_CSV=$(printf '%s\n' "$MATCHED_META" | sed -n '2p')
+        local resolved_mods_csv
+        resolved_mods_csv=$(printf '%s\n' "$MATCHED_META" | sed -n '3p')
+        MIXED_FRAMEWORKS=$(printf '%s\n' "$MATCHED_META" | sed -n '4p')
+        TEST_BATCHES_SPEC=$(printf '%s\n' "$MATCHED_META" | sed -n '5p')
+
+        if [ -n "$resolved_mods_csv" ]; then
+            VALID_MODULES=()
+            IFS=, read -r -a _MOD_ARR <<< "$resolved_mods_csv"
+            for _m in "${_MOD_ARR[@]}"; do
+                [ -n "$_m" ] && VALID_MODULES+=("$_m")
+            done
+        fi
+
+        local selector_notes
+        selector_notes=$(printf '%s\n' "$MATCHED_META" | tail -n +6)
+        if [ -n "$selector_notes" ]; then
+            while IFS= read -r _note; do
+                [ -n "$_note" ] && echo "    [agent-verify] ℹ️  $_note"
+            done <<< "$selector_notes"
+        fi
     fi
 }
 
 _collect_python_tests() {
+    if [ -n "$EXPLICIT_TESTS" ]; then
+        PY_TEST_FILES=$(python3 -c '
+import re, sys
+items = [t.strip() for t in re.split(r"[,\s]+", sys.argv[1]) if t.strip()]
+print(",".join(items))
+' "$EXPLICIT_TESTS" 2>/dev/null)
+        TEST_FILES_CSV="$PY_TEST_FILES"
+        return 0
+    fi
     PY_TEST_FILES=$(python3 -c '
 import os, sys
 changed = [ln.strip() for ln in sys.stdin if ln.strip().endswith(".py")]
@@ -398,6 +469,149 @@ for f in changed:
 print(",".join(sorted(matched)))
 ' <<< "$CHANGED_FILES" 2>/dev/null)
     TEST_FILES_CSV="$PY_TEST_FILES"
+}
+
+_run_mvn_capture() {
+    local log_file="$1"
+    shift
+    mvn "$@" >"$log_file" 2>&1
+    local rc=$?
+    if [ -s "$log_file" ]; then
+        cat "$log_file"
+    fi
+    return $rc
+}
+
+_try_maven_targeted_test_compile_fallback() {
+    local log_file="$1"
+    local fallback_kind="$2"
+    local module_list="$3"
+
+    local cls_json=""
+    cls_json=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m guard_lib.core.maven_fallback \
+        classify --repo "." --log "$log_file" --selected-tests "$TEST_FILES_CSV" --since "$SINCE_REF" \
+        <<< "$CHANGED_FILES" 2>/dev/null)
+    [ -z "$cls_json" ] && return 1
+
+    local cls_meta=""
+    cls_meta=$(python3 -c '
+import json, sys
+data = json.loads(sys.stdin.read() or "{}")
+print("1" if data.get("eligible") else "0")
+print(data.get("reason") or "")
+print(",".join(data.get("broken_test_files") or []))
+print(",".join(data.get("implicated_symbols") or []))
+' <<< "$cls_json" 2>/dev/null)
+
+    local eligible reason broken_csv implicated_csv
+    eligible=$(printf '%s\n' "$cls_meta" | sed -n '1p')
+    reason=$(printf '%s\n' "$cls_meta" | sed -n '2p')
+    broken_csv=$(printf '%s\n' "$cls_meta" | sed -n '3p')
+    implicated_csv=$(printf '%s\n' "$cls_meta" | sed -n '4p')
+
+    if [ "$eligible" != "1" ]; then
+        if [ "$reason" = "diff_symbol_breakage" ] && [ -n "$implicated_csv" ]; then
+            echo "    [agent-verify] ℹ️  未触发定向编译兜底：编译错误引用了本次改动移除/变更的符号 [$implicated_csv]，请先修复调用方。" >&2
+        fi
+        return 1
+    fi
+
+    if [ "$fallback_kind" = "run-tests" ] && [ -z "$TEST_FILES_CSV" ]; then
+        return 1
+    fi
+
+    echo "⚠️  [agent-verify] 检测到无关基线破损测试文件阻塞 Maven testCompile，自动启用定向测试编译兜底:" >&2
+    IFS=, read -r -a _BROKEN_ARR <<< "$broken_csv"
+    for _bf in "${_BROKEN_ARR[@]}"; do
+        [ -n "$_bf" ] && echo "    - $_bf" >&2
+    done
+
+    local _fbrc=0
+    if [ "$fallback_kind" = "run-tests" ]; then
+        echo "==> [agent-verify] 兜底步骤 1/3: 编译主代码并导出测试类路径..."
+        if [ -n "$module_list" ]; then
+            mvn process-test-resources dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/.ai_guard_test_cp -pl "$module_list" -am -q
+        else
+            mvn process-test-resources dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/.ai_guard_test_cp -q
+        fi
+        _fbrc=$?
+        [ $_fbrc -ne 0 ] && return $_fbrc
+
+        echo "==> [agent-verify] 兜底步骤 2/3: 仅编译本次目标测试类 [$TEST_CLASSES_CSV]..."
+        PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m guard_lib.core.maven_fallback \
+            compile-tests --repo "." --modules "$module_list" --test-files "$TEST_FILES_CSV"
+        _fbrc=$?
+        [ $_fbrc -ne 0 ] && return $_fbrc
+
+        echo "==> [agent-verify] 兜底步骤 3/3: 跳过全量 testCompile，直接执行目标单测..."
+        if [ "$MIXED_FRAMEWORKS" = "1" ] && [ -n "$TEST_BATCHES_SPEC" ]; then
+            IFS='|' read -r -a _FB_BATCH_ARR <<< "$TEST_BATCHES_SPEC"
+            for _fbentry in "${_FB_BATCH_ARR[@]}"; do
+                _fbfw="${_fbentry%%:*}"
+                _fbcls="${_fbentry#*:}"
+                [ -z "$_fbcls" ] && continue
+                if [ -n "$module_list" ]; then
+                    echo "==> [agent-verify] 定向兜底单测 (${_fbfw}): 模块 [$module_list], 关联测试 [$_fbcls]..."
+                    mvn process-test-resources surefire:test -pl "$module_list" -am -Dtest="$_fbcls" -DfailIfNoTests=false -q
+                else
+                    echo "==> [agent-verify] 定向兜底单测 (${_fbfw}): 关联测试 [$_fbcls]..."
+                    mvn process-test-resources surefire:test -Dtest="$_fbcls" -DfailIfNoTests=false -q
+                fi
+                _fbrc=$?
+                [ $_fbrc -ne 0 ] && return $_fbrc
+            done
+        else
+            if [ -n "$module_list" ]; then
+                echo "==> [agent-verify] 定向兜底单测: 模块 [$module_list], 关联测试 [$TEST_CLASSES_CSV]..."
+                mvn process-test-resources surefire:test -pl "$module_list" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+            else
+                echo "==> [agent-verify] 定向兜底单测: 关联测试 [$TEST_CLASSES_CSV]..."
+                mvn process-test-resources surefire:test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+            fi
+            _fbrc=$?
+            [ $_fbrc -ne 0 ] && return $_fbrc
+        fi
+    else
+        local changed_test_java_csv=""
+        changed_test_java_csv=$(python3 -c '
+import os, sys
+out = []
+for ln in sys.stdin:
+    f = ln.strip().replace("\\", "/").lstrip("./")
+    if f.endswith(".java") and (f.startswith("src/test/java/") or "/src/test/java/" in f) and os.path.isfile(f):
+        out.append(f)
+print(",".join(sorted(set(out))))
+' <<< "$CHANGED_FILES" 2>/dev/null)
+
+        if [ -n "$changed_test_java_csv" ]; then
+            echo "==> [agent-verify] 兜底编译: 编译主代码并定向编译本次改动的测试辅助类..."
+            if [ -n "$module_list" ]; then
+                mvn process-test-resources dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/.ai_guard_test_cp -pl "$module_list" -am -q
+            else
+                mvn process-test-resources dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/.ai_guard_test_cp -q
+            fi
+            _fbrc=$?
+            [ $_fbrc -ne 0 ] && return $_fbrc
+
+            PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m guard_lib.core.maven_fallback \
+                compile-tests --repo "." --modules "$module_list" --test-files "$changed_test_java_csv"
+            _fbrc=$?
+            [ $_fbrc -ne 0 ] && return $_fbrc
+        else
+            echo "==> [agent-verify] 兜底编译: 跳过无关破损测试，校验主代码编译 (mvn compile)..."
+            if [ -n "$module_list" ]; then
+                mvn compile -pl "$module_list" -am -q
+            else
+                mvn compile -q
+            fi
+            _fbrc=$?
+            [ $_fbrc -ne 0 ] && return $_fbrc
+        fi
+    fi
+
+    FALLBACK_MODE="targeted-test-compile"
+    SKIPPED_BROKEN_TESTS_CSV="$broken_csv"
+    return 0
 }
 
 # 3. 优先执行项目自定义验证命令 (.ai-guard/config.json -> verify)
@@ -490,28 +704,65 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
     _setup_java_toolchain
     _collect_java_modules_and_tests "pom.xml"
 
+    MVN_LOG_FILE=$(mktemp 2>/dev/null || mktemp -t 'guard-mvn')
+
     if [ "$VERIFY_MODE" = "changed-tests" ]; then
+        MODULE_LIST=""
+        if [ ${#VALID_MODULES[@]} -gt 0 ]; then
+            MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
+        fi
         if [ -n "$TEST_CLASSES_CSV" ]; then
             RAN_TESTS=1
-            if [ ${#VALID_MODULES[@]} -gt 0 ]; then
-                MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-                echo "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
-                mvn test -pl "$MODULE_LIST" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
-                VERIFY_STATUS=$?
+            if [ "$MIXED_FRAMEWORKS" = "1" ] && [ -n "$TEST_BATCHES_SPEC" ]; then
+                echo "⚠️  [agent-verify] 检测到 TestNG 与 JUnit 测试类混排，为避免 Maven Surefire 静默跳过 JUnit 用例，按框架分批执行..."
+                VERIFY_STATUS=0
+                IFS='|' read -r -a _BATCH_ARR <<< "$TEST_BATCHES_SPEC"
+                for _bentry in "${_BATCH_ARR[@]}"; do
+                    _bfw="${_bentry%%:*}"
+                    _bcls="${_bentry#*:}"
+                    [ -z "$_bcls" ] && continue
+                    if [ -n "$MODULE_LIST" ]; then
+                        echo "==> [agent-verify] 分层单测 (${_bfw}): 模块 [$MODULE_LIST], 关联测试 [$_bcls]..."
+                        _run_mvn_capture "$MVN_LOG_FILE" test -pl "$MODULE_LIST" -am -Dtest="$_bcls" -DfailIfNoTests=false -q
+                    else
+                        echo "==> [agent-verify] 分层单测 (${_bfw}): 关联测试 [$_bcls]..."
+                        _run_mvn_capture "$MVN_LOG_FILE" test -Dtest="$_bcls" -DfailIfNoTests=false -q
+                    fi
+                    _brc=$?
+                    if [ $_brc -ne 0 ]; then
+                        VERIFY_STATUS=$_brc
+                        break
+                    fi
+                done
             else
-                echo "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
-                mvn test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
-                VERIFY_STATUS=$?
+                if [ -n "$MODULE_LIST" ]; then
+                    echo "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
+                    _run_mvn_capture "$MVN_LOG_FILE" test -pl "$MODULE_LIST" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+                    VERIFY_STATUS=$?
+                else
+                    echo "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
+                    _run_mvn_capture "$MVN_LOG_FILE" test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
+                    VERIFY_STATUS=$?
+                fi
+            fi
+            if [ $VERIFY_STATUS -ne 0 ] && [ -s "$MVN_LOG_FILE" ]; then
+                if _try_maven_targeted_test_compile_fallback "$MVN_LOG_FILE" "run-tests" "$MODULE_LIST"; then
+                    VERIFY_STATUS=0
+                fi
             fi
         else
             echo "==> [agent-verify] 未匹配到与改动类直接关联的 *Test.java，回退执行增量 test-compile..."
-            if [ ${#VALID_MODULES[@]} -gt 0 ]; then
-                MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-                mvn test-compile -pl "$MODULE_LIST" -am -q
+            if [ -n "$MODULE_LIST" ]; then
+                _run_mvn_capture "$MVN_LOG_FILE" test-compile -pl "$MODULE_LIST" -am -q
                 VERIFY_STATUS=$?
             else
-                mvn test-compile -q
+                _run_mvn_capture "$MVN_LOG_FILE" test-compile -q
                 VERIFY_STATUS=$?
+            fi
+            if [ $VERIFY_STATUS -ne 0 ] && [ -s "$MVN_LOG_FILE" ]; then
+                if _try_maven_targeted_test_compile_fallback "$MVN_LOG_FILE" "compile-only" "$MODULE_LIST"; then
+                    VERIFY_STATUS=0
+                fi
             fi
         fi
     elif [ "$VERIFY_MODE" = "full" ]; then
@@ -527,17 +778,25 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
             VERIFY_STATUS=$?
         fi
     else
+        MODULE_LIST=""
         if [ ${#VALID_MODULES[@]} -gt 0 ]; then
             MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
             echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行多模块增量测试编译检查..."
-            mvn test-compile -pl "$MODULE_LIST" -am -q
+            _run_mvn_capture "$MVN_LOG_FILE" test-compile -pl "$MODULE_LIST" -am -q
             VERIFY_STATUS=$?
         else
             echo "==> [agent-verify] 执行全局快速测试编译检查 (静默模式)..."
-            mvn test-compile -q
+            _run_mvn_capture "$MVN_LOG_FILE" test-compile -q
             VERIFY_STATUS=$?
         fi
+        if [ $VERIFY_STATUS -ne 0 ] && [ -s "$MVN_LOG_FILE" ]; then
+            if _try_maven_targeted_test_compile_fallback "$MVN_LOG_FILE" "compile-only" "$MODULE_LIST"; then
+                VERIFY_STATUS=0
+            fi
+        fi
     fi
+
+    [ -n "$MVN_LOG_FILE" ] && rm -f "$MVN_LOG_FILE"
 
 elif [ "$DETECTED_STACK" = "gradle" ]; then
     _setup_java_toolchain
@@ -788,11 +1047,16 @@ receipt = {
     "test_classes": [c for c in sys.argv[9].split(",") if c],
     "executed_test_files": [f for f in sys.argv[10].split(",") if f],
     "ran_tests": sys.argv[11] == "1",
+    "explicit_tests": bool(sys.argv[13]),
     "timestamp": datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
 }
+if sys.argv[14]:
+    receipt["fallback_mode"] = sys.argv[14]
+if sys.argv[15]:
+    receipt["skipped_baseline_broken_tests"] = [f for f in sys.argv[15].split(",") if f]
 with open(sys.argv[12], "w", encoding="utf-8") as fp:
     json.dump(receipt, fp, ensure_ascii=False, indent=2)
-' "$TREE_HASH" "$WORKTREE_TREE" "$HEAD_SHA" "$VERIFY_MODE" "$DETECTED_STACK" "$VERIFY_SOURCE" "$TARGET_JAVA_VERSION" "$MODULE_STR" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" "$RAN_TESTS" "$GIT_DIR/.ai_guard_verified" 2>/dev/null || true
+' "$TREE_HASH" "$WORKTREE_TREE" "$HEAD_SHA" "$VERIFY_MODE" "$DETECTED_STACK" "$VERIFY_SOURCE" "$TARGET_JAVA_VERSION" "$MODULE_STR" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" "$RAN_TESTS" "$GIT_DIR/.ai_guard_verified" "$EXPLICIT_TESTS" "$FALLBACK_MODE" "$SKIPPED_BROKEN_TESTS_CSV" 2>/dev/null || true
     fi
 
     echo "✅ ==> [agent-verify] 本地代码验证通过！(stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)"
@@ -805,6 +1069,9 @@ else
         echo "❌ ==> [agent-verify] 因测试回退门禁未通过而终止 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)。" >&2
     else
         echo "❌ ==> [agent-verify] 验证失败 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)，请检查上方日志并纠错。"
+        if [ "$VERIFY_MODE" = "changed-tests" ] && [ -z "$EXPLICIT_TESTS" ] && { [ "$DETECTED_STACK" = "maven" ] || [ "$DETECTED_STACK" = "gradle" ]; }; then
+            echo "    提示: 若命中无关既有测试的历史基线失败，可用 agent-verify --tests <TestClassA,TestClassB> 显式定向验证并签发单测凭证。" >&2
+        fi
     fi
     exit $VERIFY_STATUS
 fi

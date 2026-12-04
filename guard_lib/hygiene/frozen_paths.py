@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from guard_lib.core.config import FROZEN_PATHS_REL, load_repo_config
 from guard_lib.core.git_utils import run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.state_store import read_json, update_json
 from guard_lib.hygiene.critical_paths import glob_match_path
 
@@ -37,7 +38,7 @@ DEFAULT_FROZEN_PATHS: List[Dict[str, Any]] = [
             "db/migration/V*.sql",
             "**/db/changelog/changes/V*.sql",
         ],
-        "reason": "已提交的 Flyway/Liquibase 版本化迁移脚本禁止回改（会破坏线上 checksum，请新增更高版本迁移脚本）",
+        "reason": "Committed Flyway/Liquibase versioned migrations must not be modified (breaks production checksums; add a newer versioned migration instead)",
         "include_new": False,
         "builtin": True,
     },
@@ -91,10 +92,26 @@ def match_frozen(abs_path: str, repo_root: str) -> Optional[Dict[str, Any]]:
 
 
 def frozen_denial(entry: Dict[str, Any], target: str) -> Tuple[str, str]:
-    reason = str(entry.get("reason") or "已冻结")
+    entry_id = str(entry.get("id") or "frozen")
+    if entry.get("builtin") and entry_id == "builtin-shipped-migrations":
+        reason = t(
+            "hygiene.frozen_paths.builtin_migrations_reason",
+            "Committed Flyway/Liquibase versioned migrations must not be modified (breaks production checksums; add a newer versioned migration instead)",
+        )
+    else:
+        reason = str(entry.get("reason") or t("hygiene.frozen_paths.default_reason", "frozen"))
     return (
-        f"【冻结路径拦截】`{target}` 属于冻结清单 `{entry.get('id', 'frozen')}`（{reason}），禁止修改。",
-        "不要改动冻结文件去迁就实现；若验收口径确需变更，请由开发者执行 `guard-ledger freeze thaw <id>` 后再继续。",
+        t(
+            "hygiene.frozen_paths.denied",
+            "[Frozen-path block] `{target}` belongs to frozen list `{entry_id}` ({reason}) and cannot be modified.",
+            target=target,
+            entry_id=entry_id,
+            reason=reason,
+        ),
+        t(
+            "hygiene.frozen_paths.fix_hint",
+            "Do not modify frozen files to make the implementation pass; if scope must change, ask the developer to run `guard-ledger freeze thaw <id>` first.",
+        ),
     )
 
 

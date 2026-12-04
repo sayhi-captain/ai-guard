@@ -5,7 +5,7 @@ import re
 
 
 def mask_comments_c_style(content: str) -> str:
-    """Java / TypeScript / JavaScript / TSX 分词屏蔽 (置换注释为空格，保留换行符与字符绝对偏移)"""
+    """Mask comments in C-style languages (Java/TS/JS/TSX) with spaces, preserving newlines and offsets."""
     out = []
     i = 0
     n = len(content)
@@ -98,7 +98,7 @@ def mask_comments_c_style(content: str) -> str:
 
 
 def mask_comments_sql_style(content: str) -> str:
-    """SQL 分词屏蔽 (理解单引号字符串与转义符、--单行注释、/*块注释*/)"""
+    """Mask SQL comments (-- line and /* block */) while respecting single/double-quoted strings."""
     out = []
     i = 0
     n = len(content)
@@ -180,7 +180,7 @@ def mask_comments_sql_style(content: str) -> str:
 
 
 def mask_comments_sh_style(content: str) -> str:
-    """Shell / Python / YAML 分词屏蔽 (理解双引号、单引号与 # 注释)"""
+    """Mask # comments in Shell/Python/YAML while respecting single and double-quoted strings."""
     out = []
     i = 0
     n = len(content)
@@ -235,8 +235,8 @@ def mask_comments_sh_style(content: str) -> str:
 
 def mask_comments(file_path: str, content: str) -> str:
     """
-    分词屏蔽入口: 仅置换真正的注释内容为空格，字符偏移与行号完全一致。
-    字符串字面量内部的 http://...、/api/*、echo "#" 得到完整保护。
+    Comment-masking entrypoint: replace only actual comments with spaces while keeping
+    exact character offsets and line numbers. Preserves strings like http://..., /api/*, echo "#".
     """
     if file_path.endswith(".xml") or file_path.endswith(".html") or file_path.endswith(".svg"):
         def replacer(match):
@@ -257,7 +257,7 @@ def mask_comments(file_path: str, content: str) -> str:
 
 
 def is_logger_or_exception_context(line: str) -> bool:
-    """判定当前代码行是否属于日志打印、异常抛出或控制台输出"""
+    """Return True if the line is a logging statement, exception throw, or console print."""
     if re.search(r"\b(?:log|logger|LOGGER)\s*\.\s*(?:trace|debug|info|warn|error)\b", line):
         return True
     if re.search(r"\bthrow\s+new\s+[a-zA-Z0-9_]*Exception\b", line):

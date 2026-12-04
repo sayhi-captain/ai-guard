@@ -19,6 +19,7 @@ from guard_lib.core.git_utils import (
     is_ignored,
     is_merge_commit,
 )
+from guard_lib.core.i18n import t
 from guard_lib.core.models import COLOR_RED, COLOR_RESET, COLOR_YELLOW, Violation
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.tokenizer import is_logger_or_exception_context, mask_comments
@@ -30,7 +31,7 @@ BASE_SUPPORTED_EXTENSIONS: Set[str] = {
 
 def extract_line_suppressions(raw_lines: List[str]) -> Tuple[Dict[int, Dict[str, str]], List[str]]:
     """
-    解析单行精准抑制标记:
+    Parse inline line-level suppression markers:
     // guard:ignore RULE_ID reason
     """
     suppressions: Dict[int, Dict[str, str]] = defaultdict(dict)
@@ -46,12 +47,23 @@ def extract_line_suppressions(raw_lines: List[str]) -> Tuple[Dict[int, Dict[str,
             reason = raw_reason.strip().rstrip("-->").strip()
 
             if rule_id == "*":
-                suppress_warnings.append(f"第 {line_no} 行: 严禁使用通配符 '*' 进行全量规则抑制！")
+                suppress_warnings.append(
+                    t(
+                        "core.scanner.wildcard_suppress_forbidden",
+                        "Line {line_no}: Wildcard '*' suppression is forbidden!",
+                        line_no=line_no,
+                    )
+                )
                 continue
 
             if not reason:
                 suppress_warnings.append(
-                    f"第 {line_no} 行: 规则 [{rule_id}] 抑制缺少合规理由说明，格式必须为: // guard:ignore {rule_id} <具体原因>"
+                    t(
+                        "core.scanner.suppress_missing_reason",
+                        "Line {line_no}: Suppression for [{rule_id}] requires a justification. Format: // guard:ignore {rule_id} <reason>",
+                        line_no=line_no,
+                        rule_id=rule_id,
+                    )
                 )
                 continue
 
@@ -100,10 +112,13 @@ def _check_suppression(
     for line_num in violation_lines:
         if rule_id in suppressions.get(line_num, {}):
             if is_commit_mode and rule_id in unsuppressible_rules:
-                print(
-                    f"{COLOR_RED}[ai-guard 红线阻断]{COLOR_RESET} 规则 [{rule_id}] 属于绝对安全红线，严禁新增 guard:ignore 绕过！",
-                    file=sys.stderr,
+                tag = t("core.scanner.redline_block_tag", "[ai-guard Redline Block]")
+                msg = t(
+                    "core.scanner.unsuppressible_redline",
+                    "Rule [{rule_id}] is an absolute security redline; adding guard:ignore to bypass it is forbidden!",
+                    rule_id=rule_id,
                 )
+                print(f"{COLOR_RED}{tag}{COLOR_RESET} {msg}", file=sys.stderr)
                 return False
             if record_suppression_cb:
                 record_suppression_cb(violation, suppressions[line_num].get(rule_id, ""))
@@ -121,7 +136,7 @@ def scan_text(
     enabled_packs: Optional[Set[str]] = None,
     repo_path: Optional[str] = None,
 ) -> List[Violation]:
-    """对文件内容进行全量规则匹配"""
+    """Run all active rules against text content."""
     from guard_lib.packs import get_active_rules, get_unsuppressible_rules
 
     violations: List[Violation] = []
@@ -130,7 +145,8 @@ def scan_text(
 
     suppressions, suppress_warnings = extract_line_suppressions(lines)
     for warn_msg in suppress_warnings:
-        print(f"{COLOR_YELLOW}[ai-guard 抑制拦截]{COLOR_RESET} {file_path}: {warn_msg}", file=sys.stderr)
+        tag = t("core.scanner.suppress_block_tag", "[ai-guard Suppression Blocked]")
+        print(f"{COLOR_YELLOW}{tag}{COLOR_RESET} {file_path}: {warn_msg}", file=sys.stderr)
 
     masked_content = mask_comments(file_path, content)
     masked_lines = masked_content.splitlines()
@@ -273,7 +289,7 @@ def scan_file(
     enabled_packs: Optional[Set[str]] = None,
     is_commit_mode: bool = False,
 ) -> List[Violation]:
-    """扫描指定物理文件"""
+    """Scan a physical file on disk."""
     if not os.path.isfile(file_path):
         return []
     if ignore_patterns and is_ignored(file_path, ignore_patterns, repo_root=repo_path):
@@ -307,7 +323,7 @@ def get_staged_changed_lines(
     repo_path: Optional[str] = None,
     diff_base: Optional[str] = None,
 ) -> Tuple[Optional[str], Set[int]]:
-    """通过 git show 获取暂存区完整文件内容，并通过 git diff 提取实际改动的目标行号"""
+    """Read staged file content via git show and extract added/modified line numbers via git diff."""
     cmd_prefix = ["git"]
     if repo_path:
         cmd_prefix.extend(["-C", repo_path])
@@ -335,7 +351,7 @@ def scan_git_staged(
     record_suppression_cb: Optional[Callable[[Violation, str], None]] = None,
     enabled_packs: Optional[Set[str]] = None,
 ) -> List[Violation]:
-    """针对 Git 暂存区执行安全扫描 (Fail-Closed + 合并/变基/拣选等冲突解决态免拦截)"""
+    """Scan Git staged changes (fail-closed; skips during merge/rebase/cherry-pick conflict resolution)."""
     violations: List[Violation] = []
     has_scan_error = False
     cmd_prefix = ["git"]
@@ -400,7 +416,10 @@ def scan_git_staged(
 
     if has_scan_error:
         print(
-            "[ai-guard] 🚫 暂存区扫描在一个或多个文件上发生内部错误，为防范安全逃逸已阻断提交 (Fail-Closed)！",
+            t(
+                "core.scanner.staged_fail_closed",
+                "[ai-guard] 🚫 Staged scan encountered an internal error on one or more files; commit blocked (Fail-Closed) to prevent security bypass!",
+            ),
             file=sys.stderr,
         )
         sys.exit(1)
@@ -415,7 +434,7 @@ def scan_git_commit(
     record_suppression_cb: Optional[Callable[[Violation, str], None]] = None,
     enabled_packs: Optional[Set[str]] = None,
 ) -> List[Violation]:
-    """针对指定的 Git Commit 执行补偿性安全扫描 (防范 --no-verify 绕过；合并提交免扫)"""
+    """Run compensating security scan on a specific Git commit (guards against --no-verify; skips merge commits)."""
     violations: List[Violation] = []
     cmd_prefix = ["git"]
     if repo_path:
@@ -593,7 +612,7 @@ def scan_directory(
     record_suppression_cb: Optional[Callable[[Violation, str], None]] = None,
     enabled_packs: Optional[Set[str]] = None,
 ) -> List[Violation]:
-    """递归扫描整个项目目录"""
+    """Recursively scan all supported files under a directory."""
     all_violations: List[Violation] = []
     abs_start = os.path.abspath(dir_path)
     skip_fixtures = not is_guard_fixture_path(abs_start)

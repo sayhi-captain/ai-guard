@@ -20,7 +20,7 @@ from guard_lib.core.git_utils import get_git_context, is_guard_fixture_path, run
 from guard_lib.core.models import Violation
 from guard_lib.core.safe_mode import fail_open
 
-MAX_LOG_SIZE_BYTES = 10 * 1024 * 1024  # 10MB 自动轮转阈值
+MAX_LOG_SIZE_BYTES = 10 * 1024 * 1024  # 10MB auto-rotation threshold
 
 _OS_TEMP_PREFIXES = (
     "/var/folders/",
@@ -61,7 +61,7 @@ def get_audit_dir() -> str:
 
 
 def rotate_log_if_needed(log_file: str) -> None:
-    """当审计日志文件超过阈值 (10MB) 时，自动安全轮转归档至 audit/archive/ 目录"""
+    """Safely rotate an audit log into audit/archive/ when it reaches the 10MB threshold."""
     try:
         if os.path.exists(log_file) and os.path.getsize(log_file) >= MAX_LOG_SIZE_BYTES:
             audit_dir = get_audit_dir()
@@ -107,7 +107,7 @@ def log_audit_events(
     repo_path: Optional[str] = None,
     source: Optional[str] = None,
 ) -> None:
-    """记录结构化审计事件到 audit/ 目录 (带文件锁保护、自动轮转、source 标记与 fixture 污染过滤)"""
+    """Record structured audit events under audit/ with file locking, rotation, source tagging, and fixture filtering."""
     try:
         clean_violations = [v for v in violations if not is_guard_fixture_path(v.file_path)]
         if not clean_violations:
@@ -159,7 +159,7 @@ def log_agent_hook_event(
     duration_ms: Optional[float] = None,
     source: Optional[str] = None,
 ) -> None:
-    """记录 AI Agent 编辑期实时拦截/提醒遥测事件到 audit/agent_hooks.jsonl (含耗时 duration_ms)"""
+    """Record AI agent edit-time hook telemetry (including duration_ms) into audit/agent_hooks.jsonl."""
     try:
         if target and is_guard_fixture_path(target):
             return
@@ -269,7 +269,7 @@ def record_manual_lesson(
     commit: str = "",
     supersedes: str = "",
 ) -> Dict[str, Any]:
-    """记录人工/Review 发现的高频踩坑事件，支持绑定 commit/applies_to 与自动废弃旧结论"""
+    """Record a manual/review lesson with optional commit/applies_to metadata and automatic superseding."""
     audit_dir = get_audit_dir()
     ctx = get_git_context(repo_path)
     now = datetime.datetime.now()

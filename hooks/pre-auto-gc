@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# pre-auto-gc 转发垫片 (防止全局 core.hooksPath 遮蔽本地仓库自身 hooks，支持 worktrees)
+# pre-auto-gc forwarding shim (prevents global core.hooksPath from shadowing
+# repository-local hooks; supports Git worktrees)
 # ==============================================================================
 HOOK_NAME="$(basename "$0")"
 GIT_COMMON_DIR="$(git rev-parse --git-common-dir 2>/dev/null)"

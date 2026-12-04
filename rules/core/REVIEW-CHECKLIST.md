@@ -1,34 +1,34 @@
-# 公共工程模板：独立 Code Review 清单 (`REVIEW-CHECKLIST.md`)
+# Shared Engineering Template: Independent Code Review Checklist (`REVIEW-CHECKLIST.md`)
 
-> 适用场景：编码任务完成后，由**独立上下文/模型**或开发者本人对照检查，防止代码腐化与上下文盲区。
+> When to use: After implementation, executed in an **independent context/model** or by a human reviewer to eliminate blind spots and prevent decay.
 
 ---
 
-## 1. 核心业务流程是否真正跑通
-- [ ] 是否仅停留在静态编译通过，还是有真实端到端/关联测试覆盖关键路径？
-- [ ] 修改入口后，上游入参契约、下游回调与异常分支是否完整闭环？
+## 1. End-to-End Business Closure
+- [ ] Verified beyond static compilation via real E2E or scoped behavioral tests covering key paths?
+- [ ] Upstream input contracts, downstream callbacks, and error branches closed end-to-end?
 
-## 2. 既有基建复用（拒绝重复造轮子）
-- [ ] 新增的工具方法、常量、DTO 转换是否检索过现有 `*Util` / `*Helper`？
-- [ ] 是否存在同类样式/逻辑在多个文件各写一套的情况？
-- [ ] 若新增了 `pom.xml` / `package.json` 依赖，是否确无既有替代且协议合规（非 GPL/AGPL）？
+## 2. Existing Infrastructure Reuse (No Reinventing)
+- [ ] Checked existing `*Util` / `*Helper` modules before adding new helpers, constants, or DTO converters?
+- [ ] No duplicated styles or logic spread across multiple files?
+- [ ] Any new `pom.xml` / `package.json` dependency confirmed necessary and license-compliant (no GPL/AGPL)?
 
-## 3. 冗余代码、历史链路非侵入与数据驱动检查
-- [ ] 是否控制在最小 Diff 范围内，Hotfix 收敛在目标核心方法内，未顺手重写稳定类、修复无关历史 Bug 或因缩进/格式化改动无关行？
-- [ ] 核心业务分支注释是否优先置于块级入口（如 `if` / 方法顶部）简明说明意图与边界，而非在短逻辑块内逐行穿插碎注释？
-- [ ] 新增前置守卫放行时是否零状态污染，未通过新增跨方法布尔标志擅自跳过既有历史拦截/清理逻辑？
-- [ ] 语种/租户/渠道特化词表与阈值是否已归拢至同包既有 `*Registry`/`*Config`/`*Spec` 并保留热更新与独立降级，逻辑层无语种硬编码分支？
-- [ ] 热路径是否保持廉价 O(1) 长度/空值/开关早退在前，无重复 `Normalizer.normalize` 或无意义对象分配？
-- [ ] `null`/缺省参数边界（如 `x != null && (...) return false`）是否符合 fail-open（或明确声明的）契约？
-- [ ] 是否残留了旧版实现作为 `fallback` / `legacyFallback`？确认不用的旧分支必须删除。
-- [ ] 是否存在空 `catch` 吞异常、硬编码内网 IP/环境 URL、擅自硬编码回退默认值或无意义的绕路封装？
+## 3. Minimal Diff, Non-Intrusive Main Paths & Data-Driven Design
+- [ ] Kept to minimal diff; hotfixes confined to target methods without rewriting stable classes, fixing unrelated legacy bugs, or reformatting untouched lines?
+- [ ] Comments placed at block/method entries explaining intent rather than line-by-line noise inside short blocks?
+- [ ] New pre-guards leave pass-through paths state-free and do not skip downstream legacy interception/cleanup logic via implicit boolean flags?
+- [ ] Locale/tenant/channel lexicons and thresholds stored in sibling `*Registry`/`*Config`/`*Spec` with hot-reload and independent fallback switches—no hardcoded locale branches in logic layers?
+- [ ] Hot paths keep O(1) length/null/switch early-exits first without redundant `Normalizer.normalize` or unnecessary allocations?
+- [ ] `null`/missing parameter boundaries (e.g. `x != null && (...) return false`) honor fail-open (or explicitly documented) contracts?
+- [ ] Unused legacy branches (`fallback` / `legacyFallback`) removed instead of left behind?
+- [ ] No empty `catch` swallowing exceptions, hardcoded private IPs/env URLs, unverified hardcoded default fallbacks, or pointless indirection?
 
-## 4. 测试质量与“防假绿”检查
-- [ ] 是否仅覆盖含真实业务逻辑的核心方法，未为 DTO/Getter-Setter、纯 Mock 自证或单类 >15 用例机械铺量？
-- [ ] 是否存在无断言 `@Test` 或 `assertTrue(true)` / `assertEquals(1, 1)` 等机械凑数单测？
-- [ ] 是否通过 `@Ignore`、`Assume.assumeTrue(false)`、首行 `return;` 或注释 `@Test` 掩盖失败？
+## 4. Test Quality & Anti-Fake-Green Check
+- [ ] Tests cover only core methods with real business logic—no DTO/getter-setter boilerplate, pure mock self-verification, or >15 `@Test` cases bloated into one class?
+- [ ] No assertion-free `@Test` or tautologies like `assertTrue(true)` / `assertEquals(1, 1)`?
+- [ ] No hidden failures via `@Ignore`, `Assume.assumeTrue(false)`, leading `return;`, or commented `@Test`?
 
-## 5. 技术年代与安全红线复核
-- [ ] 是否已通过 `ai-guard --staged` 检查？
-- [ ] 是否存在人工补充的逻辑踩坑？若有且重复出现 **≥ 2 次**，执行：
-  `guard-audit --record-lesson "<tag>" "<摘要>" --scope common|team`
+## 5. Stack Era & Security Redlines
+- [ ] Passed `ai-guard --staged`?
+- [ ] Any recurring manual pitfall hit **≥ 2 times** recorded via:
+  `guard-audit --record-lesson "<tag>" "<summary>" --scope common|team`

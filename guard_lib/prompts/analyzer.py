@@ -10,6 +10,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from guard_lib import BASE_DIR, VERSION
 from guard_lib.core.audit_analytics import parse_since
+from guard_lib.core.i18n import t
 from guard_lib.packs import get_rule_catalog
 from guard_lib.prompts.store import load_prompts
 
@@ -403,7 +404,7 @@ def analyze_prompts(
             by_client[cl]["corrections"] += 1
 
         rp = str(r.get("repo_path", "") or "")
-        rp_key = rp or "(未关联仓库)"
+        rp_key = rp or t("prompts.analyzer.unlinked_repo", "(unlinked repo)")
         by_repo[rp_key]["repo_path"] = rp
         by_repo[rp_key]["total"] += 1
         if is_eff and r.get("is_correction"):
@@ -512,54 +513,130 @@ def format_stats_markdown(analysis: Dict[str, Any]) -> str:
     """Format prompt analytics summary into readable Markdown."""
     s = analysis.get("summary", {})
     lines: List[str] = [
-        f"# 📊 AI 对话提问与纠偏习惯统计 (v{VERSION})",
+        t(
+            "prompts.analyzer.stats_title",
+            "# AI Prompt & Correction Habit Stats (v{version})",
+            version=VERSION,
+        ),
         "",
-        f"- **统计范围**: `--since {analysis.get('since', 'all')}`",
-        f"- **总有效提问**: {s.get('non_noise_prompts', 0)} 条 (总采集 {s.get('total_prompts', 0)} 条，过滤短确认噪声 {s.get('noise_prompts', 0)} 条，纯翻译 {s.get('translation_prompts', 0)} 条，覆盖 {s.get('sessions_count', 0)} 个会话)",
-        f"- **疑似纠偏 / 强约束**: {s.get('corrections_count', 0)} 条 (**纠偏率: {s.get('correction_rate', 0.0)}%**)",
-        f"- **首轮前置约束**: {s.get('opening_constraints_count', 0)} 条",
-        f"- **重复候选聚簇**: 纠偏簇 {s.get('repeated_correction_clusters', 0)} 个 · 首轮习惯簇 {s.get('repeated_opening_clusters', 0)} 个",
+        t(
+            "prompts.analyzer.stats_scope",
+            "- **Scope**: `--since {since}`",
+            since=analysis.get("since", "all"),
+        ),
+        t(
+            "prompts.analyzer.stats_effective",
+            "- **Effective Prompts**: {effective} (total captured {total}, filtered short-ack noise {noise}, pure translation {translation}, across {sessions} sessions)",
+            effective=s.get("non_noise_prompts", 0),
+            total=s.get("total_prompts", 0),
+            noise=s.get("noise_prompts", 0),
+            translation=s.get("translation_prompts", 0),
+            sessions=s.get("sessions_count", 0),
+        ),
+        t(
+            "prompts.analyzer.stats_corrections",
+            "- **Likely Corrections / Hard Constraints**: {count} (**Correction rate: {rate}%**)",
+            count=s.get("corrections_count", 0),
+            rate=s.get("correction_rate", 0.0),
+        ),
+        t(
+            "prompts.analyzer.stats_opening",
+            "- **Opening Constraints**: {count}",
+            count=s.get("opening_constraints_count", 0),
+        ),
+        t(
+            "prompts.analyzer.stats_clusters",
+            "- **Repeated Candidate Clusters**: {corr_clusters} correction cluster(s) · {open_clusters} opening-habit cluster(s)",
+            corr_clusters=s.get("repeated_correction_clusters", 0),
+            open_clusters=s.get("repeated_opening_clusters", 0),
+        ),
         "",
     ]
 
     by_client = analysis.get("by_client") or {}
     if by_client:
-        lines.append("## 1. 分客户端统计")
-        lines.append("| 客户端 | 有效提问 | 总提问 | 疑似纠偏 |")
+        lines.append(t("prompts.analyzer.section_by_client", "## 1. Breakdown by Client"))
+        lines.append(
+            t(
+                "prompts.analyzer.table_by_client",
+                "| Client | Effective | Total | Corrections |",
+            )
+        )
         lines.append("| :--- | :---: | :---: | :---: |")
         for cl, info in by_client.items():
-            lines.append(f"| `{cl}` | {info.get('non_noise', 0)} | {info.get('total', 0)} | {info.get('corrections', 0)} |")
+            lines.append(
+                f"| `{cl}` | {info.get('non_noise', 0)} | {info.get('total', 0)} | {info.get('corrections', 0)} |"
+            )
         lines.append("")
 
     weekly = analysis.get("weekly_trend") or []
     if weekly:
-        lines.append("## 2. 周度纠偏率趋势")
-        lines.append("| 周次 | 有效提问 | 纠偏次数 | 纠偏率 |")
+        lines.append(t("prompts.analyzer.section_weekly", "## 2. Weekly Correction-Rate Trend"))
+        lines.append(
+            t(
+                "prompts.analyzer.table_weekly",
+                "| Week | Effective | Corrections | Rate |",
+            )
+        )
         lines.append("| :--- | :---: | :---: | :---: |")
         for w in weekly[-12:]:
-            lines.append(f"| `{w['week']}` | {w['non_noise']} | {w['corrections']} | {w['correction_rate']}% |")
+            lines.append(
+                f"| `{w['week']}` | {w['non_noise']} | {w['corrections']} | {w['correction_rate']}% |"
+            )
         lines.append("")
 
     rep_corr = analysis.get("repeated_corrections") or []
     if rep_corr:
-        lines.append("## 3. 高频重复纠偏聚簇 (≥2 次)")
+        lines.append(
+            t(
+                "prompts.analyzer.section_rep_corr",
+                "## 3. Repeated Correction Clusters (>=2 occurrences)",
+            )
+        )
         for idx, cl in enumerate(rep_corr[:10], 1):
             lines.append(
-                f"{idx}. **[{cl['count']} 次 / {cl['session_count']} 会话 | 均分 {cl['avg_score']}]** (`{', '.join(cl['categories'])}`): {cl['representative']}"
+                t(
+                    "prompts.analyzer.rep_corr_row",
+                    "{idx}. **[{count} hits / {sessions} sessions | avg score {avg_score}]** (`{categories}`): {representative}",
+                    idx=idx,
+                    count=cl["count"],
+                    sessions=cl["session_count"],
+                    avg_score=cl["avg_score"],
+                    categories=", ".join(cl["categories"]),
+                    representative=cl["representative"],
+                )
             )
         lines.append("")
 
     rep_open = analysis.get("repeated_opening_habits") or []
     if rep_open:
-        lines.append("## 4. 跨会话首轮前置嘱咐聚簇 (≥2 会话)")
+        lines.append(
+            t(
+                "prompts.analyzer.section_rep_open",
+                "## 4. Cross-Session Opening-Constraint Clusters (>=2 sessions)",
+            )
+        )
         for idx, cl in enumerate(rep_open[:10], 1):
             lines.append(
-                f"{idx}. **[{cl['count']} 次 / {cl['session_count']} 会话]** ({', '.join(cl['clients'])}): {cl['representative']}"
+                t(
+                    "prompts.analyzer.rep_open_row",
+                    "{idx}. **[{count} hits / {sessions} sessions]** ({clients}): {representative}",
+                    idx=idx,
+                    count=cl["count"],
+                    sessions=cl["session_count"],
+                    clients=", ".join(cl["clients"]),
+                    representative=cl["representative"],
+                )
             )
         lines.append("")
 
     if not rep_corr and not rep_open:
-        lines.append("ℹ️ 暂未聚类出 ≥2 次的重复纠偏簇；可运行 `guard-prompts packet` 导出明细交由 AI 进一步语义归类。")
+        lines.append(
+            t(
+                "prompts.analyzer.no_clusters_hint",
+                "No repeated correction clusters (>=2 hits) were grouped locally; run `guard-prompts packet` to export details for semantic clustering by AI.",
+            )
+        )
 
     return "\n".join(lines)
 
@@ -597,45 +674,45 @@ def render_habit_packet(
     capped_limit = max(5, min(int(limit or 60), 200))
 
     lines: List[str] = [
-        f"# 🧠 用户对话习惯挖掘与规则沉淀数据包 (v{VERSION})",
+        f"# User Prompt Habit Mining & Rule Distillation Packet (v{VERSION})",
         "",
-        "## 1. 数据概览",
-        f"- **时间窗口**: `{analysis.get('since', 'all')}`",
-        f"- **有效提问**: {s.get('non_noise_prompts', 0)} 条 (纯翻译: {s.get('translation_prompts', 0)} 条, 会话数: {s.get('sessions_count', 0)}, 疑似纠偏: {s.get('corrections_count', 0)} 条, 纠偏率: {s.get('correction_rate', 0.0)}%)",
-        "- **客户端分布**: " + (
+        "## 1. Dataset Overview",
+        f"- **Time Window**: `{analysis.get('since', 'all')}`",
+        f"- **Effective Prompts**: {s.get('non_noise_prompts', 0)} (translation: {s.get('translation_prompts', 0)}, sessions: {s.get('sessions_count', 0)}, corrections: {s.get('corrections_count', 0)}, correction rate: {s.get('correction_rate', 0.0)}%)",
+        "- **Clients**: " + (
             ", ".join(f"`{k}`={v.get('non_noise', 0)}" for k, v in (analysis.get("by_client") or {}).items())
-            or "无"
+            or "none"
         ),
         "",
-        "## 2. 既有已激活规则基线（严禁重复提炼以下规则）",
+        "## 2. Active Rules Baseline (Do NOT Re-Propose Already Covered Rules)",
     ]
 
     baseline = _load_existing_rules_baseline()
     if baseline:
         lines.extend(baseline[:80])
     else:
-        lines.append("- (未加载到既有规则清单)")
+        lines.append("- (No active rule baseline loaded)")
 
-    lines.extend(["", "## 3. 本地预聚类的重复纠偏 / 首轮习惯候选"])
+    lines.extend(["", "## 3. Locally Pre-Clustered Repeated Corrections / Opening Habits"])
     rep_corr = analysis.get("repeated_corrections") or []
     rep_open = analysis.get("repeated_opening_habits") or []
     if rep_corr:
-        lines.append("### 3.1 高频纠偏聚簇 (≥2 次)")
+        lines.append("### 3.1 Repeated Correction Clusters (>=2 occurrences)")
         for idx, cl in enumerate(rep_corr[:12], 1):
             lines.append(
-                f"{idx}. **出现 {cl['count']} 次 ({cl['session_count']} 个会话)** · 分类 `{', '.join(cl['categories'])}` · 仓库 `{', '.join(cl['repos']) or '-'}`"
+                f"{idx}. **{cl['count']} hits ({cl['session_count']} sessions)** · categories `{', '.join(cl['categories'])}` · repos `{', '.join(cl['repos']) or '-'}`"
             )
             for smp in cl.get("samples", [])[:3]:
-                tools = f" (前置工具: `{', '.join(smp['prev_tools'])}`)" if smp.get("prev_tools") else ""
+                tools = f" (prev_tools: `{', '.join(smp['prev_tools'])}`)" if smp.get("prev_tools") else ""
                 lines.append(f"   - `[{smp['timestamp']} | {smp['client']}]`{tools}: {smp['snippet']}")
     if rep_open:
-        lines.append("### 3.2 跨会话首轮前置指令 (≥2 会话)")
+        lines.append("### 3.2 Cross-Session Opening Instructions (>=2 sessions)")
         for idx, cl in enumerate(rep_open[:10], 1):
-            lines.append(f"{idx}. **出现 {cl['count']} 次 ({cl['session_count']} 个会话)**: {cl['representative']}")
+            lines.append(f"{idx}. **{cl['count']} hits ({cl['session_count']} sessions)**: {cl['representative']}")
     if not rep_corr and not rep_open:
-        lines.append("- (本地词面聚类暂未发现 ≥2 次簇，请重点从下方高频/高分提问中做语义归纳)")
+        lines.append("- (No >=2 lexical clusters found locally; synthesize semantic patterns from the high-signal samples below)")
 
-    lines.extend(["", f"## 4. 高价值纠偏与约束提问明细 (最多 {capped_limit} 条，已过滤 AI 回复)"])
+    lines.extend(["", f"## 4. High-Signal Correction & Constraint Samples (Up to {capped_limit}, AI Replies Excluded)"])
     candidates = [
         r for r in records
         if not r.get("is_noise")
@@ -661,7 +738,7 @@ def render_habit_packet(
     selected = candidates[:capped_limit]
 
     if not selected:
-        lines.append("- (当前筛选条件下暂无用户提问样本)")
+        lines.append("- (No user prompt samples match the current filters)")
     else:
         for idx, rec in enumerate(selected, 1):
             repo_name = os.path.basename(rec.get("repo_path") or "") or "-"
@@ -679,16 +756,17 @@ def render_habit_packet(
     lines.extend(
         [
             "",
-            "## 5. 给 AI 的规则提炼任务指令",
-            "请基于以上脱敏后的用户历史提问与纠偏记录，完成习惯分析与规则沉淀：",
-            "1. **去重与证据门槛**：只提炼**未在「第 2 节既有规则基线」中覆盖**、且在样本中**出现 ≥ 2 次（或跨 ≥ 2 个会话）**的真实重复纠偏/高频习惯；一次性需求禁止提炼。",
-            "2. **按四级落点分流**（优先硬护栏，严格克制全局 Prompt 膨胀）：",
-            "   - **L1 静态规则 / Hook (`guard_lib/packs/` 或 `guard-agent-hook`)**：可用正则/命令拦截机械检查的红线（0 Token 消耗、100% 强制）。",
-            "   - **L2 按需 Skill (`SKILL.md`)**：高频重复的多步骤工作流或排查套路（按需触发，不占常驻上下文）。",
-            "   - **L3 单仓规则 (目标仓库 `AGENTS.md` / `.agents/rules/`)**：仅对特定项目生效的架构或业务约定。",
-            "   - **L4 全局协作规则 (`AGENTS-SYSTEM-PROMPT.md`)**：仅跨所有仓库通用且无法静态检测的高频习惯（限 1~2 句话）。",
-            "3. **输出格式**：对每条候选规则输出：`[候选名称]`、`证据次数与样本摘录`、`建议落点 (L1/L2/L3/L4)`、`规则正文/正则建议`、以及一条可直接执行的沉淀命令：",
-            '   `guard-audit --record-lesson "<TAG>" "<一句话问题摘要>" --scope common|team`',
+            "## 5. Distillation Instructions for AI",
+            "Analyze the redacted user prompts and corrections above to distill durable engineering rules:",
+            "1. **Deduplication & Evidence Bar**: Propose ONLY patterns **not already covered in Section 2** that appear **>= 2 times (or across >= 2 sessions)**; ignore one-off requests.",
+            "2. **Route to Four Enforcement Tiers** (prefer deterministic guardrails; avoid bloating global prompts):",
+            "   - **L1 Static Rule / Hook (`guard_lib/packs/` or `guard-agent-hook`)**: Mechanically checkable redlines via regex/command guards (0 token overhead, 100% enforced).",
+            "   - **L2 On-Demand Skill (`SKILL.md`)**: Repeated multi-step workflows or troubleshooting playbooks (loaded only when needed).",
+            "   - **L3 Repo-Local Rule (`AGENTS.md` / `.agents/rules/`)**: Architecture or domain conventions scoped to a single repository.",
+            "   - **L4 Global Prompt (`AGENTS-SYSTEM-PROMPT.md`)**: Cross-repo collaboration habits that cannot be checked statically (max 1-2 sentences).",
+            "3. **Output Format**: For each candidate rule, provide `[Candidate Name]`, `Evidence Count & Sample Excerpts`, `Target Tier (L1/L2/L3/L4)`, `Rule Text / Regex Suggestion`, and a ready-to-run command:",
+            '   `guard-audit --record-lesson "<TAG>" "<one-line issue summary>" --scope common|team`',
+            "4. **Output Language**: Deliver your final analysis summary and candidate rule proposals in the user's / local machine's language.",
         ]
     )
     return "\n".join(lines)

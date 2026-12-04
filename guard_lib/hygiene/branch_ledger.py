@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from guard_lib.core.config import load_repo_config
 from guard_lib.core.git_utils import is_git_repo, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.state_store import guard_state_dir, read_json, update_json
 
 _LEDGER_FILENAME = "branch_ledger.json"
@@ -266,17 +267,42 @@ def check_branch_baseline(
     """Validate current branch against ledger registration and allowed baseline parents."""
     abs_repo = os.path.abspath(repo_path)
     if not is_git_repo(abs_repo):
-        return {"ok": True, "status": "SKIP", "branch": "", "detail": "非 Git 仓库，跳过分支基线校验。"}
+        return {
+            "ok": True,
+            "status": "SKIP",
+            "branch": "",
+            "detail": t(
+                "hygiene.branch_ledger.not_git_repo",
+                "Not a Git repository; skipped branch baseline check.",
+            ),
+        }
 
     br = (branch or _current_branch(abs_repo)).strip()
     allowed = allowed_parents if allowed_parents is not None else get_allowed_parents(abs_repo)
     allowed_set = set(allowed)
 
     if not br or br == "HEAD":
-        return {"ok": True, "status": "SKIP", "branch": br, "detail": "当前处于 detached HEAD，跳过分支基线校验。"}
+        return {
+            "ok": True,
+            "status": "SKIP",
+            "branch": br,
+            "detail": t(
+                "hygiene.branch_ledger.detached_head",
+                "Currently in detached HEAD state; skipped branch baseline check.",
+            ),
+        }
 
     if br in allowed_set:
-        return {"ok": True, "status": "PASS", "branch": br, "detail": f"当前位于受控基线分支 `{br}`。"}
+        return {
+            "ok": True,
+            "status": "PASS",
+            "branch": br,
+            "detail": t(
+                "hygiene.branch_ledger.on_baseline",
+                "Currently on controlled baseline branch `{branch}`.",
+                branch=br,
+            ),
+        }
 
     state = read_json(_ledger_path(abs_repo), {"branches": {}})
     entry = (state.get("branches") or {}).get(br)
@@ -287,7 +313,11 @@ def check_branch_baseline(
             "status": "WARN",
             "branch": br,
             "allowed_parents": allowed,
-            "detail": f"分支 `{br}` 尚未在分支台账中登记意图与母分支；可执行 `guard-ledger branch register --intent \"...\" --parent <母分支>` 补登。",
+            "detail": t(
+                "hygiene.branch_ledger.unregistered",
+                "Branch `{branch}` is not registered in the branch ledger; run `guard-ledger branch register --intent \"...\" --parent <parent>` to record intent and parent.",
+                branch=br,
+            ),
         }
 
     parent = str(entry.get("parent") or "").strip()
@@ -304,7 +334,13 @@ def check_branch_baseline(
             "parent": parent,
             "base_sha": base_sha,
             "allowed_parents": allowed,
-            "detail": f"【LSN-008 分支基线告警】分支 `{br}` 的母分支为发布分支 `{parent}`（禁止从 release/* 切出功能/修复分支），请基于 {', '.join(allowed)} 重新切分。",
+            "detail": t(
+                "hygiene.branch_ledger.disallowed_release_parent",
+                "[LSN-008 branch baseline alert] Branch `{branch}` was cut from release branch `{parent}` (branching feature/fix branches from release/* is forbidden); recreate from {allowed}.",
+                branch=br,
+                parent=parent,
+                allowed=", ".join(allowed),
+            ),
         }
 
     parent_short = parent[len("origin/"):] if parent.startswith("origin/") else parent
@@ -330,10 +366,20 @@ def check_branch_baseline(
             "parent": parent,
             "base_sha": base_sha,
             "allowed_parents": allowed,
-            "detail": f"分支 `{br}` 登记的母分支 `{parent}` 不在受控主干白名单 ({', '.join(allowed)}) 内，请核对基线。",
+            "detail": t(
+                "hygiene.branch_ledger.parent_not_allowed",
+                "Branch `{branch}` recorded parent `{parent}`, which is not in the allowed baseline list ({allowed}); verify baseline.",
+                branch=br,
+                parent=parent,
+                allowed=", ".join(allowed),
+            ),
         }
 
-    intent_note = f"，意图: {intent}" if intent else "（尚未填写意图）"
+    intent_note = (
+        t("hygiene.branch_ledger.intent_filled", ", intent: {intent}", intent=intent)
+        if intent
+        else t("hygiene.branch_ledger.intent_missing", " (intent not set)")
+    )
     return {
         "ok": True,
         "registered": True,
@@ -342,5 +388,12 @@ def check_branch_baseline(
         "parent": parent or "(verified by ancestor)",
         "base_sha": base_sha,
         "intent": intent,
-        "detail": f"分支 `{br}` 已登记（母分支 `{parent or '-'}`, base `{base_sha[:8] or '-'}`{intent_note}）。",
+        "detail": t(
+            "hygiene.branch_ledger.registered_ok",
+            "Branch `{branch}` is registered (parent `{parent}`, base `{base_sha}`{intent_note}).",
+            branch=br,
+            parent=parent or "-",
+            base_sha=base_sha[:8] or "-",
+            intent_note=intent_note,
+        ),
     }

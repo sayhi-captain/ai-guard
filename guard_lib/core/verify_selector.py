@@ -19,6 +19,7 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from guard_lib.core.git_utils import parse_unified_diff_hunks, run_git
+from guard_lib.core.i18n import t
 
 JAVA_TEST_SUFFIXES = ("Test", "Tests", "IT")
 DEFAULT_FANOUT_THRESHOLD = 3
@@ -518,7 +519,14 @@ def select_java_tests(
                 selected = filtered
                 if skipped:
                     notes.append(
-                        f"按 diff 符号收敛 {stem} 关联测试 ({len(cands)} -> {len(filtered)})，跳过无关候选: {', '.join(skipped)}"
+                        t(
+                            "core.verify_selector.diff_symbol_narrowed",
+                            "Narrowed {stem} candidate tests by diff symbols ({total} -> {kept}), skipped unrelated: {skipped}",
+                            stem=stem,
+                            total=len(cands),
+                            kept=len(filtered),
+                            skipped=", ".join(skipped),
+                        )
                     )
 
         for tstem, rel_f in selected:

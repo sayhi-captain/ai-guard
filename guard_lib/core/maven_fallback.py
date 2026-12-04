@@ -21,6 +21,7 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from guard_lib.core.git_utils import parse_unified_diff_hunks
+from guard_lib.core.i18n import t
 from guard_lib.core.verify_selector import (
     _GENERIC_METHOD_STOPLIST,
     _JAVA_CONTROL_KEYWORDS,
@@ -300,7 +301,10 @@ def compile_targeted_java_test_files(
         grouped.setdefault(owner, []).append(abs_tf)
 
     if not grouped:
-        return 1, "No existing target Java test files to compile."
+        return 1, t(
+            "core.maven_fallback.no_target_tests",
+            "No existing target Java test files to compile.",
+        )
 
     sibling_classes: List[str] = []
     for mod in modules:
@@ -359,7 +363,12 @@ def compile_targeted_java_test_files(
         try:
             proc = subprocess.run(cmd, cwd=real_root, capture_output=True, text=True)
         except OSError as exc:
-            return 1, f"Failed to execute {javac_bin}: {exc}"
+            return 1, t(
+                "core.maven_fallback.javac_exec_failed",
+                "Failed to execute {javac_bin}: {err}",
+                javac_bin=javac_bin,
+                err=exc,
+            )
         if proc.returncode != 0:
             combined = "\n".join(p for p in (proc.stdout.strip(), proc.stderr.strip()) if p)
             return proc.returncode, combined

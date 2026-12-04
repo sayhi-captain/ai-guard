@@ -23,7 +23,7 @@ PACK_META: Dict[str, str] = {
     "name": "java",
     "scope": "language",
     "language": "java",
-    "description": "Java 语言专项规则包 (Java 8 遗留栈/中间件兼容 + Java 静态安全审查)",
+    "description": "Java language rule pack (Java 8 legacy stack / middleware compatibility + Java static security)",
 }
 
 RULES: List[dict] = JAVA_LEGACY_RULES + JAVA_SECURITY_RULES

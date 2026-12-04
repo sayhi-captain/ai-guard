@@ -1,38 +1,38 @@
-# 公共工程模板：可读性设计方案模板 (`PLAN-TEMPLATE.md`)
+# Shared Engineering Template: Human-Readable Design Plan (`PLAN-TEMPLATE.md`)
 
-> 适用场景：任何涉及多文件改动、核心链路调整或跨模块交互的需求。
-> 核心原则：**拒绝堆砌源码与机械复述需求；方案必须让人类在 2 分钟内看懂并能拍板。**
+> When to use: Multi-file changes, core path adjustments, or cross-module interactions.
+> Core principle: **No raw code dumps or mechanical restatement of requirements; a human must be able to read and approve the plan in under 2 minutes.**
 
 ---
 
-## 0. 动手前技术调研与协议核查（不重复造轮子）
-- **存量开源 / 既有方案对比**：是否评估过成熟开源框架或仓库既有实现？跨栈选型是否基于业务与性能上限？
-- **开源协议核查**：若引入新开源项目或二开，确认其 License（`MIT`/`Apache-2.0` 允许商用二开，严禁未经法务/架构确认引入 `GPL`/`AGPL`）。
+## 0. Pre-Implementation Research & OSS License Check (No Reinventing)
+- **Existing OSS / Internal Solutions**: Have mature libraries or existing repository utilities been checked? Are cross-stack choices justified by business and performance bounds?
+- **License Verification**: For any new OSS dependency or fork, confirm license compliance (`MIT`/`Apache-2.0` permitted; `GPL`/`AGPL` strictly prohibited without legal/architecture sign-off).
 
-## 1. 改动目标与边界
-- **要解决的问题**：1~2 句话讲清当前痛点与预期结果。
-- **UI / API 改动概览**：界面交互变化或接口契约增减说明（复用既有 UI 组件与 Design Token）。
-- **明确不做的范围 (Non-Goals)**：避免 AI 擅自扩 scope 或顺手大重构。
+## 1. Goal & Scope Boundaries
+- **Problem Statement**: 1–2 sentences covering current pain point and expected outcome.
+- **UI / API Overview**: Summary of interaction or contract changes (reusing existing UI components and Design Tokens).
+- **Explicit Non-Goals**: Prevent scope creep or unrequested refactors.
 
-## 2. 核心实现思路 (禁止贴大段代码)
-- 用人话描述关键数据流、状态变化与核心取舍。
-- 若有多方案可选，简要对比各自优缺点及推荐理由。
+## 2. Core Design (No Large Code Blocks)
+- Explain key data flow, state transitions, and core trade-offs in plain language.
+- If multiple options exist, briefly compare pros/cons and state the recommendation.
 
-## 3. 预计改动文件与既有基建复用清单
-- **复用既有基建**（先运行 `guard-hygiene dup-utils` 或检索工具索引）：列出直接复用的 `*Util`/`*Helper`/公共组件，严禁重复造轮子。
-- **预计改动文件**：
-  - `path/to/FileA.java`：改动职责说明
-  - `path/to/FileBTest.java`：验证点说明
+## 3. Planned File Changes & Existing Infrastructure Reuse
+- **Reused Utilities** (run `guard-hygiene dup-utils` or check infra index first): List existing `*Util`/`*Helper`/shared components being reused.
+- **Planned File Changes**:
+  - `path/to/FileA.java`: responsibility of change
+  - `path/to/FileBTest.java`: verification points
 
-## 4. 异常、边界条件与数据兼容
-- 并发冲突 / 幂等 / 空值 / 历史存量数据兼容如何处理；
-- 是否涉及环境隔离、灰度开关、一键降级或兜底安全模式（Safe Mode，核心链路必须有）。
+## 4. Edge Cases, Failures & Data Compatibility
+- Concurrency, idempotency, `null` boundaries, and backward compatibility with existing data.
+- Environment isolation, grayscale switches, instant degradation, or Safe Mode fallback (mandatory for core paths).
 
-## 5. 需人工拍板的决策点
-- 列出 AI 无法单方面决定的业务口径、交互细节或风险取舍。
+## 5. Decisions Requiring Human Sign-Off
+- Business semantics, UX trade-offs, or risk calls the AI cannot decide unilaterally.
 
-## 6. 分层验收方式与交叉评审
-- **多模型交叉评审**：复杂方案先用 `guard-review packet --mode plan` 生成对抗式边界评审包，达成共识后再动手。
-- **局部单测**：运行 `agent-verify --changed-tests` 验证关联类；
-- **端到端 / 人工体验**：需要人工确认的界面或接口链路；
-- **全量回归**：整体功能完成后再执行 `agent-verify --full-verify` 与 `guard-release check`。
+## 6. Tiered Verification & Cross-Review
+- **Cross-Model Review**: For complex plans, run `guard-review packet --mode plan` for adversarial boundary review before coding.
+- **Scoped Unit Tests**: Run `agent-verify --changed-tests` for affected classes.
+- **E2E / Manual Check**: UI or API flows requiring human confirmation.
+- **Full Regression**: Run `agent-verify --full-verify` and `guard-release check` after completion.

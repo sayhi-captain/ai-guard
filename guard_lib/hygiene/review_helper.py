@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from guard_lib.core.audit import log_review_run
 from guard_lib.core.config import load_repo_config
+from guard_lib.core.i18n import t
 from guard_lib.core.git_utils import (
     EMPTY_TREE_SHA,
     GLOBAL_TOOL_DIRS,
@@ -200,7 +201,11 @@ def classify_review_findings(
                 "DUP-INFRA",
                 str(d.get("file") or ""),
                 0,
-                f"新增 `{d.get('method', '')}()` 与既有工具重复",
+                t(
+                    "hygiene.review_helper.dup_infra_msg",
+                    "Added `{method}()` duplicates an existing utility",
+                    method=d.get("method", ""),
+                ),
                 "dup_infra",
             )
         )
@@ -212,7 +217,11 @@ def classify_review_findings(
                 "STALE-DOC-REF",
                 str(sd.get("doc") or ""),
                 int(sd.get("line_no") or 0),
-                f"仍引用已删除/重命名路径 `{sd.get('stale_ref', '')}`",
+                t(
+                    "hygiene.review_helper.stale_doc_msg",
+                    "Still references deleted/renamed path `{stale_ref}`",
+                    stale_ref=sd.get("stale_ref", ""),
+                ),
                 "stale_doc",
             )
         )
@@ -224,7 +233,11 @@ def classify_review_findings(
                 "DOC-IMPACT",
                 str(di.get("doc") or ""),
                 0,
-                f"绑定变动文件: {', '.join(di.get('matched_files') or [])}",
+                t(
+                    "hygiene.review_helper.doc_impact_msg",
+                    "Bound to changed files: {files}",
+                    files=", ".join(di.get("matched_files") or []),
+                ),
                 "doc_impact",
             )
         )
@@ -499,7 +512,10 @@ def analyze_diff(
         return {
             "is_git_repo": False,
             "repo_path": abs_repo,
-            "error": "Target directory is not a Git repository.",
+            "error": t(
+                "hygiene.review_helper.not_git_repo",
+                "Target directory is not a Git repository.",
+            ),
             "changed_files": [],
             "changed_lines_total": 0,
             "violations": [],
@@ -828,62 +844,67 @@ def render_review_packet(
     abs_repo = os.path.abspath(repo_path)
     if mode == "plan":
         lines = [
-            "# 🔍 多模型交叉评审请求包 (Cross-Review Plan Packet)",
+            "# Cross-Review Plan Packet",
             "",
-            f"- **目标仓库**: `{abs_repo}`",
-            f"- **待评审目标 / 方案摘要**: {issue or '(请贴入设计方案或 PLAN.md 内容)'}",
+            f"- **Target Repo**: `{abs_repo}`",
+            f"- **Proposal / Scope**: {issue or '(paste design proposal or PLAN.md here)'}",
             "",
-            "## 评审角色要求（过度防御 / 边界挑刺视角）",
-            "请以独立资深架构师身份对该方案做对抗式评审，仅在所有高风险边界达成共识后才允许动手编码：",
-            "1. **可读性与范围边界**: 方案是否用人话讲清 UI/API 改动、关键数据流、预计改动文件与 Non-Goals（非机械复述需求）？",
-            "2. **既有基建与协议合规**: 是否先检索并复用了既有 `*Util`/`*Helper`/组件？若引入新开源项目或依赖，是否核查过 License（MIT/Apache vs GPL/AGPL）与技术栈兼容性？",
-            "3. **极端边界与并发安全**: 重点挑刺并发竞态、空值/异常分支、历史存量数据兼容、长链路超时与环境隔离。",
-            "4. **需人工拍板点与验收方式**: 是否明确列出需人工决策的口径，以及分层验收路径（局部单测 → 端到端/人工体验 → 全量回归）与回滚/Safe Mode？",
+            "## Reviewer Role (Adversarial / Edge-Case Focus)",
+            "Review this plan as an independent principal architect. Implementation must wait until all high-risk boundaries reach consensus:",
+            "1. **Clarity & Scope**: Does the plan clearly explain UI/API changes, core data flow, expected file list, and explicit Non-Goals in plain terms?",
+            "2. **Reuse & License Compliance**: Did it check and reuse existing `*Util`/`*Helper`/components first? For any new OSS dependency, were license (MIT/Apache vs GPL/AGPL) and stack compatibility verified?",
+            "3. **Concurrency & Edge Cases**: Probe race conditions, null/error paths, legacy data compatibility, end-to-end timeouts, and environment isolation.",
+            "4. **Human Decisions & Rollback**: Are open product/engineering decisions explicit, along with tiered verification (scoped unit -> E2E/manual -> full regression) and rollback / Safe Mode?",
             "",
-            "## 输出格式",
-            "- `共识结论`: `[通过 / 需修订后再动手]`",
-            "- `阻塞风险清单` (含具体触发条件与修改建议)",
-            "- `需人工确认问题`",
+            "## Output Format",
+            "- **Output Language**: Deliver your final review summary and recommendations in the user's / local machine's language.",
+            "- `Verdict`: `[APPROVE / REVISE BEFORE CODING]`",
+            "- `Blocking Risks` (with concrete trigger conditions and fixes)",
+            "- `Questions Requiring Human Sign-Off`",
         ]
         return "\n".join(lines)
 
     if mode == "bug-triage":
         lines = [
-            "# 🩺 复杂 Bug 独立定位与止损评估包 (Bug Triage & Stop-Loss)",
+            "# Independent Bug Triage & Stop-Loss Packet",
             "",
-            f"- **目标仓库**: `{abs_repo}`",
-            f"- **故障/问题现象**: {issue or '(请描述复现步骤、报错日志与已失败的修复轮次)'}",
+            f"- **Target Repo**: `{abs_repo}`",
+            f"- **Symptom / Failure**: {issue or '(describe repro steps, error logs, and failed fix rounds)'}",
             "",
-            "## 独立分析约束（严禁盲目直接改代码）",
-            "当同一个 Bug 连续修复 2~3 轮仍未收敛时，请切换为独立根因定位与置信度评估：",
-            "1. **核心根因假设**: 用 2~3 句话直指最可能的一手根因。",
-            "2. **直接代码/日志证据**: 仅引用已实际读取的文件路径、行号与日志片段，禁止猜测未核实细节。",
-            "3. **置信度评分 (0~100%)**: 明确给出当前根因判断置信度及扣分不确定项。",
-            "4. **止损决策门槛**:",
-            "   - **≥ 90%**: 给出最小范围精准修复方案与定向验证命令。",
-            "   - **70% ~ 89%**: 仅补充最小可复现实验或诊断日志，不扩大代码改动。",
-            "   - **< 70%（硬止损触发）**: 停止继续硬改！明确建议砍掉/降级该特性，或提出替代绕行方案（避免把稳定代码改烂）。",
+            "## Analysis Constraints (No Blind Edits)",
+            "When the same bug fails to converge after 2-3 fix rounds, switch to independent root-cause and confidence triage:",
+            "1. **Primary Root-Cause Hypothesis**: State the most likely firsthand root cause in 2-3 sentences.",
+            "2. **Direct Code / Log Evidence**: Cite only verified `file:line` paths and log excerpts actually read; never guess unverified details.",
+            "3. **Confidence Score (0-100%)**: State your root-cause confidence and list unresolved uncertainties.",
+            "4. **Stop-Loss Thresholds**:",
+            "   - **>= 90%**: Provide a minimal targeted fix and exact scoped verification command.",
+            "   - **70% - 89%**: Add only a minimal reproduction or diagnostic log without widening code changes.",
+            "   - **< 70% (Hard Stop-Loss)**: Stop patching immediately. Recommend cutting/degrading the feature or pivoting to a safer workaround instead of destabilizing working code.",
+            "",
+            "- **Output Language**: Deliver your final triage summary and recommendation in the user's / local machine's language.",
         ]
         return "\n".join(lines)
 
     if mode == "characterize":
         lines = [
-            "# 🧪 遗留核心链路特征测试包 (Characterization / Golden Master Packet - B5)",
+            "# Legacy Critical-Path Characterization / Golden Master Packet (B5)",
             "",
-            f"- **目标仓库**: `{abs_repo}`",
-            f"- **目标方法/链路**: {issue or '(请指定即将修改的核心类与方法签名)'}",
+            f"- **Target Repo**: `{abs_repo}`",
+            f"- **Target Method / Path**: {issue or '(specify target class and method signature)'}",
             "",
-            "## 执行纪律（先锁定现有行为，再改动业务逻辑）",
-            "在修改任何核心链路或缺乏测试的遗留 Java 8 方法前，必须先通过特征测试将**当前真实输出**固化下来：",
-            "1. **零业务改动前置 Commit**: 先只新增特征测试（不改业务代码），跑通并确认它真实捕获了现有行为（含边界/空值/时区/异常分支）。",
-            "2. **纯 JUnit 4 + Mockito 2 (可选 ApprovalTests.Java Java 8 兼容版)**:",
-            "   - 严禁引入 JUnit 5 (`org.junit.jupiter.*`) 或 PowerMock；",
-            "   - 若使用 `ApprovalTests.Java`，请显式锁定兼容 JDK 8 的版本并核查 Apache-2.0 许可；也可直接用 JUnit 4 参数化表驱动快照断言（零新增依赖）。",
-            "3. **必覆盖输入矩阵**:",
-            "   - 正常主路径样本（典型输入组合）",
-            "   - 关键边界样本（`null` / 空串 / 边界时间点 / 临界阈值 / 已拨打 vs 未拨打等）",
-            "   - 灰度开关开/关与环境差异（`tcsprod` vs `sigprod`）",
-            "4. **改动后验收**: 修改业务代码后运行 `agent-verify --changed-tests`，仅允许**预期变更的分支**快照变化，其余历史行为必须 100% 不变。",
+            "## Discipline (Lock Existing Behavior Before Changing Logic)",
+            "Before modifying any critical path or under-tested legacy Java 8 method, lock down its **current observed behavior** with characterization tests:",
+            "1. **Test-Only Pre-Commit**: Add characterization tests first with zero production-code changes; run them to confirm they faithfully capture current behavior (boundaries, nulls, timezones, exceptions).",
+            "2. **Pure JUnit 4 + Mockito 2 (optional JDK 8-compatible ApprovalTests.Java)**:",
+            "   - Never introduce JUnit 5 (`org.junit.jupiter.*`) or PowerMock.",
+            "   - If using `ApprovalTests.Java`, pin a JDK 8-compatible version and verify its Apache-2.0 license; otherwise use JUnit 4 parameterized table-driven assertions (zero new deps).",
+            "3. **Required Input Matrix**:",
+            "   - Typical happy-path samples",
+            "   - Critical boundary cases (`null`, empty string, boundary timestamps, threshold edges, dialed vs undialed, etc.)",
+            "   - Grayscale switch on/off and env differences (`tcsprod` vs `sigprod`)",
+            "4. **Post-Change Verification**: After editing production code, run `agent-verify --changed-tests`; only the intended branch snapshots may change while all other legacy behavior stays 100% unchanged.",
+            "",
+            "- **Output Language**: Deliver your final summary in the user's / local machine's language.",
         ]
         return "\n".join(lines)
 
@@ -901,46 +922,48 @@ def render_review_packet(
         risk_label = {"deep": "High (Deep Review)", "standard": "Medium (Standard)", "quick": "Low (Quick)"}[resolved_tier]
 
         lines = [
-            "# 📋 PR / MR 交付三问摘要 (Testing / Risk / How to revert)",
+            "# PR / MR Delivery Summary (Testing / Risk / How to Revert)",
             "",
-            f"- **目标仓库**: `{abs_repo}` (Diff 范围: `{da.get('mode', 'worktree')}` | 改动文件: {len(changed)} 个 | 改动行数: {da.get('changed_lines_total', 0)})",
-            f"- **静态与分层发现**: `Important: {counts.get('important', 0)} | Nit: {counts.get('nit', 0)} | Pre-existing: {counts.get('pre_existing', 0)}`",
+            f"- **Target Repo**: `{abs_repo}` (Diff: `{da.get('mode', 'worktree')}` | Changed files: {len(changed)} | Changed lines: {da.get('changed_lines_total', 0)})",
+            f"- **Finding Tiers**: `Important: {counts.get('important', 0)} | Nit: {counts.get('nit', 0)} | Pre-existing: {counts.get('pre_existing', 0)}`",
             "",
-            "## Testing (如何验证的)",
-            f"- **验证凭证 (`agent-verify`)**: {'✅ 已匹配最新代码树' if receipt.get('matches_head') else '⚠️ 未匹配最新代码树（合并前请运行 `agent-verify --changed-tests`）'}",
+            "## Testing",
+            f"- **Verify Receipt (`agent-verify`)**: {'Matched current tree' if receipt.get('matches_head') else 'Not matched (run `agent-verify --changed-tests` before merge)'}",
         ]
         if tested_items:
-            lines.append(f"- **已执行测试**: {', '.join(f'`{t}`' for t in tested_items[:10])}")
+            lines.append(f"- **Executed Tests**: {', '.join(f'`{t_item}`' for t_item in tested_items[:10])}")
         else:
-            lines.append("- **已执行测试**: (请补充实际运行的测试命令、核心用例或截图实证)")
+            lines.append("- **Executed Tests**: (fill in actual test commands, key scenarios, or verification evidence)")
         if issue:
-            lines.append(f"- **补充验证说明**: {issue}")
+            lines.append(f"- **Additional Notes**: {issue}")
 
         lines.extend(
             [
                 "",
-                "## Risk (变更风险与影响面)",
-                f"- **评估风险等级**: `{risk_label}`",
+                "## Risk",
+                f"- **Risk Level**: `{risk_label}`",
             ]
         )
         if cp_findings:
-            lines.append(f"- **核心链路命中**: {len(cp_findings)} 处（需 Owner 人工复核并执行链路必跑测试）")
+            lines.append(f"- **Critical-Path Hits**: {len(cp_findings)} (requires owner review and mandatory critical-path tests)")
             for cf in cp_findings[:8]:
                 lines.append(f"  - `{cf['rule_id']}` `{cf['file_path']}` — {cf['message']}")
         else:
-            lines.append("- **核心链路命中**: 无")
+            lines.append("- **Critical-Path Hits**: None")
         if counts.get("important", 0) > 0:
-            lines.append(f"- **待解决阻塞项 (`[Important]`)**: {counts['important']} 处（合并前必须修复或说明豁免依据）")
+            lines.append(f"- **Open Blockers (`[Important]`)**: {counts['important']} (must fix or document exemption before merge)")
         else:
-            lines.append("- **阻塞项状态**: `No Important Issues Found`")
+            lines.append("- **Blocker Status**: `No Important Issues Found`")
 
         lines.extend(
             [
                 "",
-                "## How to revert (如何快速回滚)",
-                "- **灰度/开关降级**: 若本次改动挂在 Apollo / Feature Flag 下，优先关闭开关秒级止损。",
-                "- **代码回滚**: 执行 `git revert <merge_commit_sha>` 或按 `guard-release rollback-plan --dir .` 恢复至上一发版快照。",
-                "- **数据/迁移影响**: (请注明是否存在不可逆 DDL / 缓存结构变更；若无则填“无持久化结构变更，可直接 revert”)",
+                "## How to revert",
+                "- **Feature Flag / Grayscale**: Disable the Apollo / Feature Flag first for instant mitigation if gated.",
+                "- **Code Revert**: Run `git revert <merge_commit_sha>` or follow `guard-release rollback-plan --dir .` to restore the previous release snapshot.",
+                "- **Data / Schema Impact**: (note any irreversible DDL or cache schema changes; otherwise state 'No persistent schema changes; safe to revert directly')",
+                "",
+                "- **Output Language**: When polishing this summary for reviewers, write the final user-facing PR description in the user's / local machine's language.",
             ]
         )
         return "\n".join(lines)
@@ -972,134 +995,135 @@ def render_review_packet(
     convergence = da.get("convergence") or {}
     resolved_tier = resolve_review_tier(tier, da)
     verdict_hint = (
-        "No Important Issues Found (静态/规则层)"
+        "No Important Issues Found (static/rule layer)"
         if counts.get("important", 0) == 0
-        else f"存在 {counts['important']} 处 [Important] 阻塞项待处理"
+        else f"{counts['important']} [Important] blocking issue(s) to resolve"
     )
 
     lines = [
-        "# 🧾 独立代码审查上下文包 (Independent Code Review Packet)",
+        "# Independent Code Review Packet",
         "",
-        f"- **目标仓库**: `{abs_repo}` (Diff 模式: `{da.get('mode', 'worktree')}` | 审查深度: `{resolved_tier}`)",
-        f"- **分层摘要**: `Important: {counts.get('important', 0)} | Nit: {counts.get('nit', 0)} | Pre-existing: {counts.get('pre_existing', 0)}` — {verdict_hint}",
-        f"- **变更文件数**: {len(changed)} 个 | **静态命中**: {len(violations)} 处 | **架构/热路径信号**: {len(design_signals)} 处 | **重复基建疑似**: {len(dups)} 处 | **文档影响/过期**: {len(doc_impacts) + len(stale_docs)} 处 | **核心链路提醒**: {len(cp_findings)} 处",
-        f"- **本地验证凭证 (`agent-verify`)**: {'已匹配最新代码树' if receipt.get('matches_head') else '尚未匹配或未运行'}",
+        f"- **Target Repo**: `{abs_repo}` (Diff mode: `{da.get('mode', 'worktree')}` | Tier: `{resolved_tier}`)",
+        f"- **Tier Summary**: `Important: {counts.get('important', 0)} | Nit: {counts.get('nit', 0)} | Pre-existing: {counts.get('pre_existing', 0)}` — {verdict_hint}",
+        f"- **Changed Files**: {len(changed)} | **Static Hits**: {len(violations)} | **Design/Hotpath Signals**: {len(design_signals)} | **Duplicate Helpers**: {len(dups)} | **Doc Impact/Stale**: {len(doc_impacts) + len(stale_docs)} | **Critical-Path Alerts**: {len(cp_findings)}",
+        f"- **Verify Receipt (`agent-verify`)**: {'Matched current tree' if receipt.get('matches_head') else 'Not matched or missing'}",
     ]
     if convergence.get("round"):
         round_no = convergence["round"]
         max_rounds = convergence.get("max_rounds", 3)
         rep_cnt = len(convergence.get("repeated_fingerprints") or [])
         lines.append(
-            f"- **Review 收敛轮次**: 第 `{round_no}/{max_rounds}` 轮"
-            + (f" | 跨轮重复命中: `{rep_cnt}` 处" if rep_cnt else "")
+            f"- **Review Convergence Round**: `{round_no}/{max_rounds}`"
+            + (f" | Repeated hits across rounds: `{rep_cnt}`" if rep_cnt else "")
         )
         if convergence.get("limit_reached"):
             lines.extend(
                 [
                     "",
-                    f"> [!CAUTION] **Review 收敛上限已触达 (第 {round_no}/{max_rounds} 轮)**：严禁继续在审-修之间原地打转！请先重新评估方案，或执行 `guard-review packet --mode bug-triage` 做止损决策，必要时后续仅审增量新 Diff (`--incremental`)。",
+                    f"> [!CAUTION] **Review convergence limit reached (round {round_no}/{max_rounds})**: Stop review-fix ping-pong! Re-evaluate the approach or run `guard-review packet --mode bug-triage` for stop-loss triage, and use `--incremental` for follow-up diffs.",
                 ]
             )
 
-    lines.extend(["", "## 1. 变更文件清单"])
+    lines.extend(["", "## 1. Changed Files"])
     if changed:
         for item in changed[:30]:
             old = f" (from `{item['old_path']}`)" if item.get("old_path") else ""
             lines.append(f"- `{item['status']}` `{item['path']}`{old}")
     else:
-        lines.append("- (当前未检测到工作区/指定范围的 Diff 变更)")
+        lines.append("- (No diff changes detected in the requested scope)")
 
     if grouped_rules:
-        lines.extend(["", "## 1e. 同类问题聚合提示（请按问题类别一次性修完，勿逐行打地鼠）"])
+        lines.extend(["", "## 1e. Grouped Findings by Rule Class (Fix by Class, Not Line-by-Line)"])
         for grp in grouped_rules[:10]:
             f_list = ", ".join(f"`{f}`" for f in grp["files"][:5])
             lines.append(
-                f"- `[{grp['tier']}]` `{grp['rule_id']}` 共命中 **{grp['count']}** 处（涉及 {f_list}）— 请统一按类修复"
+                f"- `[{grp['tier']}]` `{grp['rule_id']}` hit **{grp['count']}** times ({f_list}) — fix all occurrences together"
             )
 
     regressions = da.get("test_regressions", [])
     if regressions:
-        lines.extend(["", "## 1a. 测试回退告警 (疑似删测试/弱化断言凑绿)"])
+        lines.extend(["", "## 1a. Test Regression Alerts (Deleted Tests / Weakened Assertions)"])
         for tr in regressions:
             lines.append(f"- `[{tr['rule_id']}]` `{tr['file_path']}` — {tr['message']}")
 
     if cp_findings:
-        lines.extend(["", "## 1b. 核心链路门禁提醒 (Critical Paths)"])
+        lines.extend(["", "## 1b. Critical-Path Gate Alerts"])
         for cf in cp_findings:
-            lines.append(f"- `[{cf['rule_id']}]` `{cf['file_path']}` — {cf['message']}（建议: {cf['fix_suggestion']}）")
+            lines.append(f"- `[{cf['rule_id']}]` `{cf['file_path']}` — {cf['message']} (Fix: {cf['fix_suggestion']})")
 
     if impact_callers:
-        lines.extend(["", "## 1c. 被修改公共方法的上游调用方影响面 (Impact Report)"])
+        lines.extend(["", "## 1c. Upstream Callers of Modified Public Symbols (Impact Report)"])
         for ic in impact_callers:
             lines.append(
-                f"- `{ic['symbol']}()` (`{ic['defined_in']}`) 被以下文件引用: {', '.join(f'`{c}`' for c in ic['callers'])}"
+                f"- `{ic['symbol']}()` (`{ic['defined_in']}`) referenced by: {', '.join(f'`{c}`' for c in ic['callers'])}"
             )
 
     if doc_impacts:
-        lines.extend(["", "## 1d. 绑定代码的文档影响提醒 (DOC-IMPACT)"])
+        lines.extend(["", "## 1d. Code-Bound Documentation Impact (DOC-IMPACT)"])
         for di in doc_impacts:
             lines.append(
-                f"- `[DOC-IMPACT]` `{di['doc']}` 声明覆盖 {', '.join(f'`{f}`' for f in di['matched_files'])}，请核对文档是否需要同步更新"
+                f"- `[DOC-IMPACT]` `{di['doc']}` covers {', '.join(f'`{f}`' for f in di['matched_files'])}; check whether docs need updating"
             )
 
     if design_signals:
-        lines.extend(["", "## 2. 架构与热路径设计信号（重点复核）"])
+        lines.extend(["", "## 2. Architecture & Hot-Path Design Signals"])
         for sig in design_signals[:20]:
             lines.append(
-                f"- `[{sig['signal_id']}]` `{sig['file_path']}:{sig['line_no']}` — {sig['message']}（建议: {sig['fix_suggestion']}）"
+                f"- `[{sig['signal_id']}]` `{sig['file_path']}:{sig['line_no']}` — {sig['message']} (Fix: {sig['fix_suggestion']})"
             )
 
     if dups:
-        lines.extend(["", "## 3. 疑似重复造轮子警报"])
+        lines.extend(["", "## 3. Possible Duplicate Utility Alerts"])
         for d in dups:
             lines.append(
-                f"- `{d['file']}` 新增方法 `{d['method']}()` 与既有工具重复: {', '.join(d['existing_files'])}"
+                f"- `{d['file']}` adds `{d['method']}()`, duplicating existing utility: {', '.join(d['existing_files'])}"
             )
 
     if stale_docs:
-        lines.extend(["", "## 4. 删改文件导致的文档过期引用"])
+        lines.extend(["", "## 4. Stale Doc References from Deleted/Renamed Files"])
         for sd in stale_docs[:15]:
-            lines.append(f"- `{sd['doc']}:{sd['line_no']}` 仍引用已删除/重命名路径 `{sd['stale_ref']}`")
+            lines.append(f"- `{sd['doc']}:{sd['line_no']}` still references deleted/renamed path `{sd['stale_ref']}`")
 
     if utils_sample:
-        lines.extend(["", "## 5. 仓库既有工具参考（核查是否充分复用）"])
+        lines.extend(["", "## 5. Existing Repo Utilities (Verify Reuse)"])
         for u in utils_sample[:8]:
             ms = ", ".join(f"`{m}()`" for m in u["methods"]) or "-"
             lines.append(f"- `{u['file']}`: {ms}")
 
     if review_policy.get("found"):
         policy_lines = review_policy["content"].splitlines()[:80]
-        truncated_note = "（已截断前 80 行）" if review_policy["lines"] > 80 else ""
+        truncated_note = " (truncated to first 80 lines)" if review_policy["lines"] > 80 else ""
         lines.extend(
             [
                 "",
-                f"## 6. 仓库级审查契约 (`{review_policy['path']}` {truncated_note})",
+                f"## 6. Repo Review Contract (`{review_policy['path']}`{truncated_note})",
                 *policy_lines,
             ]
         )
 
     sec_line = (
-        "6. **高危安全专项核查 (Deep 模式必查)**: 检查鉴权/越权、注入（SQL/SpEL）、反序列化、凭据泄露与外部输入校验。"
+        "6. **Deep Security Audit (Required in Deep Tier)**: Check authn/authz bypass, SQL/SpEL injection, unsafe deserialization, credential leaks, and untrusted input validation."
         if resolved_tier == "deep"
-        else "6. **安全底线快查**: 确认无明文凭据、SQL/SpEL 注入与不安全反序列化。"
+        else "6. **Baseline Security Check**: Confirm no plaintext secrets, SQL/SpEL injection, or unsafe deserialization."
     )
     lines.extend(
         [
             "",
-            f"## 7. 两阶段独立 Review 与反证过滤协议 (Tier: `{resolved_tier}`)",
-            "### Stage 1: 真实缺陷与契约检索",
-            "1. **历史主链路非侵入**: 新增前置守卫放行时是否零状态修改、未通过跨方法标志跳过既有拦截/清理逻辑？",
-            "2. **数据驱动与热更新**: 语种/租户/渠道特化词表与阈值是否归拢至既有 `*Registry`/`*Config`/`*Spec`，支持独立降级？",
-            "3. **热路径与短路成本**: 是否保持廉价 O(1) 长度/空值早退在前，避免无意义对象分配或重复规范化？",
-            "4. **边界契约与冗余清理**: `null`/异常边界是否满足 fail-open（或明确契约），是否残留多余 `fallback` / 空 `catch`？",
-            "5. **业务闭环与测试质量**: 核心流程是否跑通，是否复用既有基建，是否无低价值/假绿单测？",
+            f"## 7. Two-Stage Independent Review & Evidence-Filter Protocol (Tier: `{resolved_tier}`)",
+            "### Stage 1: Real Defect & Contract Inspection",
+            "1. **Non-Intrusive Legacy Paths**: Do new pre-guards leave pass-through paths state-free without skipping legacy interception/cleanup via implicit cross-method flags?",
+            "2. **Data-Driven & Hot-Reloadable**: Are locale/tenant/channel lexicons and thresholds placed in `*Registry`/`*Config`/`*Spec` with independent fallback switches?",
+            "3. **Hot-Path Short-Circuit Cost**: Are O(1) length/null/env guards placed before regexes, allocations, or duplicate Unicode normalization?",
+            "4. **Boundary Contracts & Cleanup**: Do `null`/error edges honor fail-open (or explicit contracts), with no redundant `fallback` branches or empty `catch` blocks?",
+            "5. **End-to-End Closure & Test Quality**: Is the core flow verified, existing infra reused, and free of trivial/fake-green tests?",
             sec_line,
             "",
-            "### Stage 2: 反证过滤与分级输出（严禁噪声驱动死循环）",
-            "- **源码实证**: 每条发现必须逐条回查源码并给出精确 `file:line` 证据与触发路径；无法实证或纯臆测一律剔除。",
-            "- **三分级标注**: 明确标为 `[Important]`（阻塞真实 Bug/安全/契约破坏）、`[Nit]`（可选风格/清理建议，不阻塞）或 `[Pre-existing]`（非本次 Diff 引入的历史问题，不扣分）。",
-            "- **按类合并**: 同类问题多处出现时合并为一条并给出范围，避免逐行反复打地鼠。",
-            "- **顶层结论**: 开头必须输出 `Important: N | Nit: M | Pre-existing: K`；若无阻塞项，明确写明 `No Important Issues Found`。",
+            "### Stage 2: Evidence Filtering & Tiered Output (No Noise-Driven Loops)",
+            "- **Source Evidence Required**: Verify every finding against actual source with exact `file:line` evidence and trigger path; drop speculative claims.",
+            "- **Three Tiers**: Label each item `[Important]` (blocking bug/security/contract break), `[Nit]` (optional cleanup, non-blocking), or `[Pre-existing]` (pre-existing issue outside this diff).",
+            "- **Group by Class**: Merge repeated occurrences of the same issue class into one entry with file/line scope.",
+            "- **Top-Line Verdict**: Begin with `Important: N | Nit: M | Pre-existing: K`; if no blockers exist, explicitly write `No Important Issues Found`.",
+            "- **Output Language**: Write your final review summary and findings in the user's / local machine's language.",
         ]
     )
     return "\n".join(lines)

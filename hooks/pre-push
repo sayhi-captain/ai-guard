@@ -1,10 +1,49 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Git 全局 Pre-push 守门员 (v3.1)
-# 1. 仅扫描当前分支第一父链上尚未被远端承载的非合并提交 (合并提交与合并冲突解决免扫合入分支历史代码)
-# 2. 联动 agent-verify 本地验证凭证门禁 (git config ai-guard.verifyGate: warn|error|off)
-# 3. 自动链式调用代码仓库自身的 hooks/pre-push (支持 Git worktrees)
+# Global Git pre-push guard (v3.1)
+# 1. Scans only unpushed non-merge commits on the current branch's first-parent
+#    chain (avoids re-scanning historical code from merged branches)
+# 2. Enforces local agent-verify receipts (git config ai-guard.verifyGate: warn|error|off)
+# 3. Automatically chains the repository's own hooks/pre-push (supports Git worktrees)
 # ==============================================================================
+
+_AI_GUARD_IS_ZH_CACHE=""
+_ai_guard_is_zh() {
+    if [ -n "$_AI_GUARD_IS_ZH_CACHE" ]; then
+        [ "$_AI_GUARD_IS_ZH_CACHE" = "1" ]
+        return
+    fi
+    local lang="" v=""
+    if [ -n "${AI_GUARD_LANG:-}" ]; then
+        case "$AI_GUARD_LANG" in
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            [eE][nN]*) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    fi
+    for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+        case "$v" in
+            ""|C|POSIX|C.UTF-8|C.utf8|C.utf-8|POSIX.UTF-8|POSIX.utf8|POSIX.utf-8) continue ;;
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            *) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    done
+    if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+        lang="$(defaults read -g AppleLanguages 2>/dev/null | head -n 3)"
+        case "$lang" in
+            *\"[zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+        esac
+    fi
+    _AI_GUARD_IS_ZH_CACHE="0"
+    return 1
+}
+
+_ai_guard_msg() {
+    if _ai_guard_is_zh; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
 
 HOOK_NAME="pre-push"
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,7 +76,7 @@ if [ -n "$STDIN_INPUT" ] && [ -x "$GUARD_BIN" ]; then
 
     while read -r local_ref local_sha remote_ref remote_sha; do
         [ -z "$local_sha" ] && continue
-        # 删除分支操作跳过扫描
+        # Skip branch deletion pushes
         [ "$local_sha" = "$ZERO_SHA" ] && continue
         TARGET_LOCAL_SHA="$local_sha"
         TARGET_REMOTE_REF="$remote_ref"
@@ -49,7 +88,7 @@ if [ -n "$STDIN_INPUT" ] && [ -x "$GUARD_BIN" ]; then
         fi
 
         for c in $COMMITS; do
-            # 检测待推送的非合并提交是否包含 .java 源码改动 (--root 兼容仓库首次提交)
+            # Check if unpushed non-merge commit modifies any .java files (--root supports initial commit)
             C_FILES=$(git diff-tree --root --no-commit-id --name-only -r "$c" 2>/dev/null)
             if [ -n "$C_FILES" ]; then
                 PUSHED_FILES="${PUSHED_FILES}
@@ -65,7 +104,9 @@ ${C_FILES}"
             "$GUARD_BIN" --commit "$c" "$COMMIT_GATE_FLAG"
             RET=$?
             if [ $RET -ne 0 ]; then
-                echo "[ai-guard] 🚫 [pre-push 阻断] 待推送提交 ($c) 包含违规红线代码，推送已中止！" >&2
+                _ai_guard_msg \
+                    "[ai-guard] 🚫 [pre-push blocked] Commit ($c) contains redline violations; push aborted!" \
+                    "[ai-guard] 🚫 [pre-push 阻断] 待推送提交 ($c) 包含违规红线代码，推送已中止！" >&2
                 PUSH_FAILED=1
                 break 2
             fi
@@ -77,7 +118,7 @@ if [ $PUSH_FAILED -ne 0 ]; then
     exit 1
 fi
 
-# 2. 本地编译/测试验证凭证校验 (当仓库为 Maven Java 项目且包含 .java 提交时触发；纯 release 合并推送不误阻断)
+# 2. Local build/test verification receipt gate (Maven Java projects with .java commits; exempts pure release merge pushes)
 GATE_MODE="$(git config --get ai-guard.verifyGate 2>/dev/null)"
 [ -z "$GATE_MODE" ] && GATE_MODE="${AI_GUARD_VERIFY_GATE:-warn}"
 
@@ -90,7 +131,9 @@ esac
 
 if [ "$GATE_MODE" != "off" ] && [ -f "pom.xml" ] && [ $HAS_JAVA_CHANGES -eq 1 ] && [ -n "$TARGET_LOCAL_SHA" ]; then
     if [ $IS_RELEASE_PUSH -eq 1 ] && [ $HAS_LOCAL_NON_MERGE_JAVA -eq 0 ]; then
-        echo "[ai-guard] ℹ️  [pre-push] 检测到 release 纯合并推送，跳过局部 verifyGate 凭证硬阻断。" >&2
+        _ai_guard_msg \
+            "[ai-guard] ℹ️  [pre-push] Pure merge push to release branch detected; skipping local verifyGate hard block." \
+            "[ai-guard] ℹ️  [pre-push] 检测到 release 纯合并推送，跳过局部 verifyGate 凭证硬阻断。" >&2
     else
         RECEIPT_FILE=""
         if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/.ai_guard_verified" ]; then
@@ -120,19 +163,29 @@ except Exception:
 
         if [ "$VERIFIED_OK" != "1" ]; then
             if [ "$GATE_MODE" = "error" ]; then
-                echo "[ai-guard] 🚫 [pre-push 验证门禁阻断] 待推送的 Java 代码尚未通过本地 agent-verify 验证！" >&2
-                echo "    请先执行: agent-verify --changed-tests  (或 agent-verify) 后再推送。" >&2
-                echo "    若需降级为告警模式，可执行: git config ai-guard.verifyGate warn" >&2
+                _ai_guard_msg \
+                    "[ai-guard] 🚫 [pre-push verify gate blocked] Java changes to be pushed have not passed local agent-verify!" \
+                    "[ai-guard] 🚫 [pre-push 验证门禁阻断] 待推送的 Java 代码尚未通过本地 agent-verify 验证！" >&2
+                _ai_guard_msg \
+                    "    Run: agent-verify --changed-tests  (or agent-verify) before pushing." \
+                    "    请先执行: agent-verify --changed-tests  (或 agent-verify) 后再推送。" >&2
+                _ai_guard_msg \
+                    "    To downgrade to warn mode, run: git config ai-guard.verifyGate warn" \
+                    "    若需降级为告警模式，可执行: git config ai-guard.verifyGate warn" >&2
                 exit 1
             else
-                echo "[ai-guard] ⚠️  [pre-push 验证提醒] 检测到推送包含 .java 改动，但尚未发现当前代码树的 agent-verify 本地验证凭证。" >&2
-                echo "    建议推送前先执行: agent-verify --changed-tests (如需强制拦截可配置: git config ai-guard.verifyGate error)" >&2
+                _ai_guard_msg \
+                    "[ai-guard] ⚠️  [pre-push verify warning] Push includes .java changes, but no matching local agent-verify receipt was found for this tree." \
+                    "[ai-guard] ⚠️  [pre-push 验证提醒] 检测到推送包含 .java 改动，但尚未发现当前代码树的 agent-verify 本地验证凭证。" >&2
+                _ai_guard_msg \
+                    "    Recommended before pushing: agent-verify --changed-tests (to enforce blocking: git config ai-guard.verifyGate error)" \
+                    "    建议推送前先执行: agent-verify --changed-tests (如需强制拦截可配置: git config ai-guard.verifyGate error)" >&2
             fi
         fi
     fi
 fi
 
-# 2.2 核心链路清单测试凭证强核验 (B3: 改到 .ai-guard/critical-paths.json 命中文件时校验已跑关联测试)
+# 2.2 Critical-path test receipt enforcement (verify required linked tests when .ai-guard/critical-paths.json matches)
 if [ "$GATE_MODE" != "off" ] && [ -n "$PUSHED_FILES" ] && { [ -f ".ai-guard/critical-paths.json" ] || [ -f ".ai-guard/config.json" ]; }; then
     CP_RECEIPT=""
     if [ -n "$GIT_DIR" ] && [ -f "$GIT_DIR/.ai_guard_verified" ]; then
@@ -161,32 +214,40 @@ if not ok:
 ' "$HOOK_DIR/.." "$CP_RECEIPT" <<< "$PUSHED_FILES" 2>/dev/null)
     if [ $? -ne 0 ]; then
         if [ "$GATE_MODE" = "error" ]; then
-            echo "[ai-guard] 🚫 [pre-push 核心链路门禁阻断] 改动命中核心链路清单，但未执行清单要求的关联测试：" >&2
+            _ai_guard_msg \
+                "[ai-guard] 🚫 [pre-push critical-path gate blocked] Changes hit critical-path manifest, but required linked tests were not executed:" \
+                "[ai-guard] 🚫 [pre-push 核心链路门禁阻断] 改动命中核心链路清单，但未执行清单要求的关联测试：" >&2
             echo "$CP_CHECK_OUT" | sed 's/^/    - /' >&2
-            echo "    请先运行匹配测试 (如 agent-verify --changed-tests 或 agent-verify --full-verify) 后再推送。" >&2
+            _ai_guard_msg \
+                "    Run matching tests (e.g. agent-verify --changed-tests or agent-verify --full-verify) before pushing." \
+                "    请先运行匹配测试 (如 agent-verify --changed-tests 或 agent-verify --full-verify) 后再推送。" >&2
             exit 1
         else
-            echo "[ai-guard] ⚠️  [pre-push 核心链路提醒] 改动命中核心链路清单，建议补跑关联测试：" >&2
+            _ai_guard_msg \
+                "[ai-guard] ⚠️  [pre-push critical-path warning] Changes hit critical-path manifest; consider running linked tests:" \
+                "[ai-guard] ⚠️  [pre-push 核心链路提醒] 改动命中核心链路清单，建议补跑关联测试：" >&2
             echo "$CP_CHECK_OUT" | sed 's/^/    - /' >&2
         fi
     fi
 fi
 
-# 2.5 若仓库存在 .ai-guard-release.json 且推送 release 分支或版本标签，联动 guard-release 硬检查
+# 2.5 If .ai-guard-release.json exists and pushing release branch or version tag, run guard-release hard check
 RELEASE_BIN="$HOOK_DIR/../bin/guard-release"
 if [ -f ".ai-guard-release.json" ] && [ -x "$RELEASE_BIN" ]; then
     case "$TARGET_REMOTE_REF" in
         refs/tags/v*|refs/heads/release/*|refs/heads/release-*)
             "$RELEASE_BIN" check --dir . >&2
             if [ $? -ne 0 ]; then
-                echo "[ai-guard] 🚫 [pre-push 发版门禁阻断] guard-release check 未通过，已中止推送！" >&2
+                _ai_guard_msg \
+                    "[ai-guard] 🚫 [pre-push release gate blocked] guard-release check failed; push aborted!" \
+                    "[ai-guard] 🚫 [pre-push 发版门禁阻断] guard-release check 未通过，已中止推送！" >&2
                 exit 1
             fi
             ;;
     esac
 fi
 
-# 3. 链式调用仓库自身可能存在的 pre-push
+# 3. Chain repository-local pre-push hook if present
 if [ -n "$GIT_COMMON_DIR" ] && [ -x "$GIT_COMMON_DIR/hooks/$HOOK_NAME" ]; then
     TARGET="$(cd "$(dirname "$GIT_COMMON_DIR/hooks/$HOOK_NAME")" && pwd)/$HOOK_NAME"
     SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$HOOK_NAME"

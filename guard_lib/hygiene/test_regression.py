@@ -16,6 +16,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from guard_lib.core.git_utils import EMPTY_TREE_SHA, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.tokenizer import mask_comments
 from guard_lib.packs.core.ai_hygiene_rules import (
     _ASSERTION_RE,
@@ -55,13 +56,40 @@ def compare_test_sources(
     removed = sorted(set(old) - set(new))
     if removed:
         listed = ", ".join(f"`{n}`" for n in removed[:_MAX_LISTED_NAMES])
-        extra = f" 等 {len(removed)} 个" if len(removed) > _MAX_LISTED_NAMES else ""
-        findings.append(_finding(file_path, "removed_test", f"删除了 @Test 方法 {listed}{extra}（{len(old)} → {len(new)}）"))
+        extra = (
+            t("hygiene.test_regression.extra_total", " ({total} total)", total=len(removed))
+            if len(removed) > _MAX_LISTED_NAMES
+            else ""
+        )
+        findings.append(
+            _finding(
+                file_path,
+                "removed_test",
+                t(
+                    "hygiene.test_regression.removed_tests",
+                    "Removed @Test method(s) {listed}{extra} ({old_count} -> {new_count})",
+                    listed=listed,
+                    extra=extra,
+                    old_count=len(old),
+                    new_count=len(new),
+                ),
+            )
+        )
 
     weakened = sorted(n for n in set(old) & set(new) if new[n] < old[n])
     if weakened:
-        detail = ", ".join(f"`{n}`({old[n]}→{new[n]})" for n in weakened[:_MAX_LISTED_NAMES])
-        findings.append(_finding(file_path, "weakened_assertions", f"断言数量减少: {detail}"))
+        detail = ", ".join(f"`{n}`({old[n]}->{new[n]})" for n in weakened[:_MAX_LISTED_NAMES])
+        findings.append(
+            _finding(
+                file_path,
+                "weakened_assertions",
+                t(
+                    "hygiene.test_regression.weakened_assertions",
+                    "Assertion count decreased: {detail}",
+                    detail=detail,
+                ),
+            )
+        )
     return findings
 
 
@@ -72,7 +100,11 @@ def _finding(file_path: str, kind: str, detail: str) -> Dict[str, Any]:
         "kind": kind,
         "file_path": file_path,
         "line_no": 0,
-        "message": f"【防删测试凑绿】{detail}；确属合理重构请由开发者确认后以 `agent-verify --allow-test-reduction` 放行",
+        "message": t(
+            "hygiene.test_regression.message",
+            "[Anti-test-deletion] {detail}; if this is an intentional refactor, ask the developer to confirm and pass `agent-verify --allow-test-reduction`",
+            detail=detail,
+        ),
     }
 
 
@@ -140,7 +172,16 @@ def detect_test_regressions(
             tested = re.sub(r"(?:Tests?|IT)$", "", stem)
             if tested in deleted_main_stems or not summarize_test_methods(old_p, old_src):
                 continue
-            findings.append(_finding(old_p, "deleted_file", "删除了整个测试文件（被测类未同步删除）"))
+            findings.append(
+                _finding(
+                    old_p,
+                    "deleted_file",
+                    t(
+                        "hygiene.test_regression.deleted_file",
+                        "Deleted entire test file while the tested class was not deleted",
+                    ),
+                )
+            )
             continue
         new_src = _read_new(repo_path, new_ref, new_p)
         if new_src is not None:

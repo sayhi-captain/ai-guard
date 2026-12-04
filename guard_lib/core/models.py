@@ -4,6 +4,8 @@
 import re
 from typing import Any, Callable, Dict, List, Optional, Pattern
 
+from guard_lib.core.i18n import localize_violation_fields, t
+
 COLOR_RED = "\033[31m"
 COLOR_GREEN = "\033[32m"
 COLOR_YELLOW = "\033[33m"
@@ -73,13 +75,22 @@ class Violation:
 
     def __str__(self) -> str:
         sev_color = COLOR_RED if self.severity == "ERROR" else COLOR_YELLOW
-        reason_label = "拦截原因" if self.severity == "ERROR" else "告警原因"
+        reason_label = (
+            t("violation.reason_error", "Block reason")
+            if self.severity == "ERROR"
+            else t("violation.reason_warn", "Warning reason")
+        )
+        code_label = t("violation.code_label", "Code")
+        fix_label = t("violation.fix_label", "Fix")
+        loc_msg, loc_fix = localize_violation_fields(
+            self.rule_id, self.message, self.fix_suggestion
+        )
         return (
             f"{sev_color}[{self.severity}] [{self.rule_id}]{COLOR_RESET} "
             f"{COLOR_BOLD}{self.file_path}:{self.line_no}{COLOR_RESET}\n"
-            f"  {COLOR_CYAN}问题代码:{COLOR_RESET} {self.line_content}\n"
-            f"  {sev_color}{reason_label}:{COLOR_RESET} {self.message}\n"
-            f"  {COLOR_GREEN}修复建议:{COLOR_RESET} {self.fix_suggestion}\n"
+            f"  {COLOR_CYAN}{code_label}:{COLOR_RESET} {self.line_content}\n"
+            f"  {sev_color}{reason_label}:{COLOR_RESET} {loc_msg}\n"
+            f"  {COLOR_GREEN}{fix_label}:{COLOR_RESET} {loc_fix}\n"
         )
 
 

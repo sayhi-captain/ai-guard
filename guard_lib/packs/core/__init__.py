@@ -22,7 +22,7 @@ from guard_lib.packs.core.security_rules import (
 PACK_META: Dict[str, str] = {
     "name": "core",
     "scope": "core",
-    "description": "全语言核心规则包 (AI 代码质量/防腐化/测试瘦身 + 通用静态安全)",
+    "description": "All-language core rule pack (AI code quality / anti-slop / test slimming + universal static security)",
 }
 
 RULES: List[dict] = AI_HYGIENE_RULES + CORE_SECURITY_RULES

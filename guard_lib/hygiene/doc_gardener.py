@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Doc Gardener (文档定期巡检与过期清理)
----------------------------------------
+Doc Gardener (Periodic Doc Inspection & Staleness Audit)
+--------------------------------------------------------
 Detects:
 1. Broken Markdown file links and dangling references to existing repo top-level directories
 2. Stale docs untouched for >= stale_days while repo code kept evolving (via git log)

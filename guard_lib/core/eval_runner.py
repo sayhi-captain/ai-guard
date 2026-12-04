@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict, List, Optional, Set
 
 from guard_lib import BASE_DIR
+from guard_lib.core.i18n import t
 from guard_lib.core.scanner import scan_text
 
 DEFAULT_EVAL_SUITE_PATH = os.path.join(BASE_DIR, "tests", "evals", "incidents.json")
@@ -162,27 +163,70 @@ def format_eval_markdown(result: Dict[str, Any]) -> str:
     """Format eval suite summary as concise Markdown."""
     verdict = "✅ PASS" if result.get("passed") else "❌ FAIL"
     lines = [
-        f"# 🧪 事故与误报回归评测报告 ({verdict})",
+        t(
+            "core.eval_runner.report_title",
+            "# 🧪 Incident & False-Positive Regression Eval Report ({verdict})",
+            verdict=verdict,
+        ),
         "",
-        f"- **评测集**: `{result['suite_name']}` (`{result['suite_path']}`)",
-        f"- **历史事故召回率 (Recall)**: **{result['positive_hits']}/{result['positive_total']}** (`{result['recall_pct']}%`)",
-        f"- **干净基线误报率 (Clean FP)**: **{result['clean_fp_count']}/{result['clean_total']}** (`{result['clean_fp_rate_pct']}%` | 阻断级误报: `{result['blocking_fp_count']}`)",
+        t(
+            "core.eval_runner.suite_line",
+            "- **Eval Suite**: `{name}` (`{path}`)",
+            name=result["suite_name"],
+            path=result["suite_path"],
+        ),
+        t(
+            "core.eval_runner.recall_line",
+            "- **Incident Recall**: **{hits}/{total}** (`{pct}%`)",
+            hits=result["positive_hits"],
+            total=result["positive_total"],
+            pct=result["recall_pct"],
+        ),
+        t(
+            "core.eval_runner.fp_line",
+            "- **Clean Baseline FP**: **{fp}/{total}** (`{pct}%` | Blocking FPs: `{blocking}`)",
+            fp=result["clean_fp_count"],
+            total=result["clean_total"],
+            pct=result["clean_fp_rate_pct"],
+            blocking=result["blocking_fp_count"],
+        ),
         "",
     ]
     if result.get("missed_cases"):
-        lines.append("## ❌ 漏报事故样本 (Missed Incidents)")
+        lines.append(t("core.eval_runner.missed_heading", "## ❌ Missed Incident Samples"))
+        no_hit = t("core.eval_runner.no_hit", "none")
         for m in result["missed_cases"]:
             lines.append(
-                f"- `{m['id']}` {m['title']} (`{m['file_name']}`): 期望 `{', '.join(m['expected_rules'])}` vs 实际 `{', '.join(m['actual_rules']) or '无命中'}`"
+                t(
+                    "core.eval_runner.missed_item",
+                    "- `{id}` {title} (`{file_name}`): expected `{expected}` vs actual `{actual}`",
+                    id=m["id"],
+                    title=m["title"],
+                    file_name=m["file_name"],
+                    expected=", ".join(m["expected_rules"]),
+                    actual=", ".join(m["actual_rules"]) or no_hit,
+                )
             )
         lines.append("")
     if result.get("false_positive_cases"):
-        lines.append("## ⚠️ 干净样本误报 (False Positives)")
+        lines.append(t("core.eval_runner.fp_heading", "## ⚠️ Clean Sample False Positives"))
         for fp in result["false_positive_cases"]:
             lines.append(
-                f"- `{fp['id']}` {fp['title']} (`{fp['file_name']}`): 意外命中 `{', '.join(fp['unexpected_rules'])}`"
+                t(
+                    "core.eval_runner.fp_item",
+                    "- `{id}` {title} (`{file_name}`): unexpected `{rules}`",
+                    id=fp["id"],
+                    title=fp["title"],
+                    file_name=fp["file_name"],
+                    rules=", ".join(fp["unexpected_rules"]),
+                )
             )
         lines.append("")
     if result.get("passed"):
-        lines.append("✅ 所有历史事故样本均精准召回，且干净基线样本零误报。")
+        lines.append(
+            t(
+                "core.eval_runner.all_passed",
+                "✅ All historical incident samples recalled accurately with zero false positives on clean baseline.",
+            )
+        )
     return "\n".join(lines)

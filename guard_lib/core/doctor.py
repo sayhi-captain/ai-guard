@@ -13,6 +13,7 @@ from guard_lib.core.audit import get_audit_dir
 from guard_lib.core.audit_analytics import compute_hook_latency_stats, load_jsonl
 from guard_lib.core.config import load_repo_config
 from guard_lib.core.git_utils import detect_repo_stack, is_git_repo, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.stack_detector import parse_java_major
 from guard_lib.packs import list_packs
@@ -39,7 +40,11 @@ def _check_agent_file(label: str, cfg_path: str, marker: str) -> Dict[str, Any]:
     exists = os.path.isfile(cfg_path)
     active = False
     status = "INFO"
-    detail = f"{cfg_path} (可运行 ./install.sh --setup-agents)"
+    detail = t(
+        "core.doctor.agent_unconfigured_default",
+        "{path} (run ./install.sh --setup-agents)",
+        path=cfg_path,
+    )
 
     if exists:
         try:
@@ -50,12 +55,20 @@ def _check_agent_file(label: str, cfg_path: str, marker: str) -> Dict[str, Any]:
                     detail = cfg_path
                 else:
                     status = "INFO"
-                    detail = f"存在但未接入 ai-guard: {cfg_path} (可运行 ./install.sh --setup-agents)"
+                    detail = t(
+                        "core.doctor.agent_exists_not_wired",
+                        "Exists but not integrated with ai-guard: {path} (run ./install.sh --setup-agents)",
+                        path=cfg_path,
+                    )
         except Exception:
             status = "WARN"
-            detail = f"读取失败: {cfg_path}"
+            detail = t("core.doctor.agent_read_failed", "Failed to read: {path}", path=cfg_path)
     else:
-        detail = f"尚未配置: {cfg_path} (可运行 ./install.sh --setup-agents)"
+        detail = t(
+            "core.doctor.agent_not_configured",
+            "Not configured: {path} (run ./install.sh --setup-agents)",
+            path=cfg_path,
+        )
 
     return {
         "label": label,
@@ -94,8 +107,10 @@ def collect_doctor_status() -> Dict[str, Any]:
         "python",
         "runtime",
         py_status,
-        "Python 运行环境",
-        f"{py_ver} (>= 3.7)" if py_ok else f"{py_ver} (需要 >= 3.7)",
+        t("core.doctor.label_python", "Python runtime"),
+        f"{py_ver} (>= 3.7)"
+        if py_ok
+        else t("core.doctor.python_need_upgrade", "{version} (requires >= 3.7)", version=py_ver),
     )
 
     # 2. Git binary
@@ -106,15 +121,27 @@ def collect_doctor_status() -> Dict[str, Any]:
         if r.returncode == 0:
             git_status = "OK"
             git_version = r.stdout.strip()
-            add_check("git", "runtime", "OK", "Git 环境", git_version)
+            add_check("git", "runtime", "OK", t("core.doctor.label_git", "Git environment"), git_version)
         else:
             all_ok = False
             git_version = r.stderr.strip()
-            add_check("git", "runtime", "FAIL", "Git 执行异常", git_version)
+            add_check(
+                "git",
+                "runtime",
+                "FAIL",
+                t("core.doctor.label_git_error", "Git execution error"),
+                git_version,
+            )
     except Exception as e:
         all_ok = False
         git_version = str(e)
-        add_check("git", "runtime", "FAIL", "未检测到 Git", git_version)
+        add_check(
+            "git",
+            "runtime",
+            "FAIL",
+            t("core.doctor.label_git_missing", "Git not detected"),
+            git_version,
+        )
     git_info = {"status": git_status, "version": git_version}
 
     # 3. Global core.hooksPath
@@ -132,17 +159,34 @@ def collect_doctor_status() -> Dict[str, Any]:
         if current_hooks == expected_hooks:
             hooks_locked = True
             hooks_path_status = "OK"
-            add_check("hooks_path", "git_hooks", "OK", "全局 core.hooksPath 已正确锁定", current_hooks)
+            add_check(
+                "hooks_path",
+                "git_hooks",
+                "OK",
+                t("core.doctor.label_hooks_path_ok", "Global core.hooksPath locked"),
+                current_hooks,
+            )
         else:
             add_check(
                 "hooks_path",
                 "git_hooks",
                 "WARN",
-                "全局 core.hooksPath",
-                f"当前为: '{current_hooks}', 推荐锁定为: '{expected_hooks}'",
+                t("core.doctor.label_hooks_path", "Global core.hooksPath"),
+                t(
+                    "core.doctor.hooks_path_mismatch",
+                    "Current: '{current}', recommended: '{expected}'",
+                    current=current_hooks,
+                    expected=expected_hooks,
+                ),
             )
     except Exception as e:
-        add_check("hooks_path", "git_hooks", "WARN", "全局 core.hooksPath", f"无法读取全局 Git 配置: {e}")
+        add_check(
+            "hooks_path",
+            "git_hooks",
+            "WARN",
+            t("core.doctor.label_hooks_path", "Global core.hooksPath"),
+            t("core.doctor.hooks_path_read_err", "Unable to read global Git config: {err}", err=e),
+        )
     hooks_path_info = {
         "status": hooks_path_status,
         "current": current_hooks,
@@ -163,12 +207,23 @@ def collect_doctor_status() -> Dict[str, Any]:
             "hooks_shims",
             "git_hooks",
             shims_status,
-            "Hooks 转发垫片完整",
-            f"共 {exec_count}/{len(hook_names)} 个钩子具备可执行权限",
+            t("core.doctor.label_hooks_shims_ok", "Hook forwarding shims"),
+            t(
+                "core.doctor.hooks_shims_detail",
+                "{executable}/{total} hooks executable",
+                executable=exec_count,
+                total=len(hook_names),
+            ),
         )
     else:
         all_ok = False
-        add_check("hooks_shims", "git_hooks", "FAIL", "Hooks 目录不存在", hooks_dir)
+        add_check(
+            "hooks_shims",
+            "git_hooks",
+            "FAIL",
+            t("core.doctor.label_hooks_dir_missing", "Hooks directory missing"),
+            hooks_dir,
+        )
     hooks_shims_info = {
         "status": shims_status,
         "hooks_dir": hooks_dir,
@@ -184,8 +239,13 @@ def collect_doctor_status() -> Dict[str, Any]:
             f"pack_{p['name']}",
             "packs",
             "OK",
-            f"规则包已加载: {p['name']}",
-            f"[{p['scope']}] ({p['rule_count']} 条规则)",
+            t("core.doctor.label_pack_loaded", "Rule pack loaded: {name}", name=p["name"]),
+            t(
+                "core.doctor.pack_detail",
+                "[{scope}] ({count} rules)",
+                scope=p["scope"],
+                count=p["rule_count"],
+            ),
         )
 
     # 6. CLI tools
@@ -200,10 +260,12 @@ def collect_doctor_status() -> Dict[str, Any]:
             t_detail = tp
         elif exists:
             t_status = "WARN"
-            t_detail = f"缺少执行权限: {tp}"
+            t_detail = t(
+                "core.doctor.cli_no_exec", "Missing executable permission: {path}", path=tp
+            )
         else:
             t_status = "INFO"
-            t_detail = f"尚未部署: {tool}"
+            t_detail = t("core.doctor.cli_not_deployed", "Not deployed: {name}", name=tool)
         cli_tools.append(
             {
                 "name": tool,
@@ -277,8 +339,8 @@ def collect_doctor_status() -> Dict[str, Any]:
         "verify_gate",
         "git_hooks",
         "INFO",
-        "pre-push 本地验证门禁策略",
-        f"{gate_mode} (可选: warn / error / off)",
+        t("core.doctor.label_verify_gate", "pre-push local verify gate"),
+        t("core.doctor.verify_gate_detail", "{mode} (options: warn / error / off)", mode=gate_mode),
     )
 
     # 8b. pre-commit WARN gate policy
@@ -300,8 +362,12 @@ def collect_doctor_status() -> Dict[str, Any]:
         "precommit_warn_gate",
         "git_hooks",
         "INFO",
-        "pre-commit WARN 阻断策略",
-        f"{pc_warn_mode} (默认 warn=仅告警放行 / error=WARN需修复或人为确认)",
+        t("core.doctor.label_precommit_warn_gate", "pre-commit WARN gate policy"),
+        t(
+            "core.doctor.precommit_warn_gate_detail",
+            "{mode} (default warn=warn-only / error=block WARN until fixed or confirmed)",
+            mode=pc_warn_mode,
+        ),
     )
 
     # 9. Audit directory
@@ -320,8 +386,10 @@ def collect_doctor_status() -> Dict[str, Any]:
         "audit_dir",
         "audit",
         audit_status,
-        "审计日志目录",
-        f"就绪 (可写): {audit_dir}" if audit_writable else f"不可写: {audit_dir}",
+        t("core.doctor.label_audit_dir", "Audit log directory"),
+        t("core.doctor.audit_dir_writable", "Ready (writable): {path}", path=audit_dir)
+        if audit_writable
+        else t("core.doctor.audit_dir_unwritable", "Not writable: {path}", path=audit_dir),
     )
 
     # 9a. Hook latency budget (F3)
@@ -331,20 +399,38 @@ def collect_doctor_status() -> Dict[str, Any]:
     hook_latency = compute_hook_latency_stats(hook_records, budget_ms=budget_ms)
     if hook_latency["budget_exceeded"]:
         hl_status = "WARN"
-        hl_detail = (
-            f"PostToolUse p95={hook_latency['post_tool_p95_ms']}ms > {int(budget_ms)}ms 预算 "
-            f"(样本 {hook_latency['post_tool_samples']} 条)"
+        hl_detail = t(
+            "core.doctor.hook_latency_exceeded",
+            "PostToolUse p95={p95}ms > {budget}ms budget ({samples} samples)",
+            p95=hook_latency["post_tool_p95_ms"],
+            budget=int(budget_ms),
+            samples=hook_latency["post_tool_samples"],
         )
     elif hook_latency["samples"] > 0:
         hl_status = "OK"
-        hl_detail = (
-            f"p50={hook_latency['p50_ms']}ms / p95={hook_latency['p95_ms']}ms "
-            f"(PostToolUse p95={hook_latency['post_tool_p95_ms']}ms <= {int(budget_ms)}ms, 样本 {hook_latency['samples']} 条)"
+        hl_detail = t(
+            "core.doctor.hook_latency_ok",
+            "p50={p50}ms / p95={p95}ms (PostToolUse p95={post_p95}ms <= {budget}ms, {samples} samples)",
+            p50=hook_latency["p50_ms"],
+            p95=hook_latency["p95_ms"],
+            post_p95=hook_latency["post_tool_p95_ms"],
+            budget=int(budget_ms),
+            samples=hook_latency["samples"],
         )
     else:
         hl_status = "INFO"
-        hl_detail = f"暂无 Hook 耗时采样 (PostToolUse 预算 <= {int(budget_ms)}ms)"
-    add_check("hook_latency", "audit", hl_status, "Hook 性能预算 (p95)", hl_detail)
+        hl_detail = t(
+            "core.doctor.hook_latency_empty",
+            "No hook latency samples yet (PostToolUse budget <= {budget}ms)",
+            budget=int(budget_ms),
+        )
+    add_check(
+        "hook_latency",
+        "audit",
+        hl_status,
+        t("core.doctor.label_hook_latency", "Hook latency budget (p95)"),
+        hl_detail,
+    )
 
     # 9c. Effective repo config (E3)
     cfg_sources = repo_cfg.get("sources") or ["defaults"]
@@ -367,12 +453,14 @@ def collect_doctor_status() -> Dict[str, Any]:
         cfg_parts.append(f"verify={','.join(verify_modes)}")
     if toolchain_cfg:
         cfg_parts.append(f"toolchain={','.join(sorted(toolchain_cfg.keys()))}")
-    cfg_parts.append(f"来源: {', '.join(cfg_sources)}")
+    cfg_parts.append(
+        t("core.doctor.config_sources", "sources: {sources}", sources=", ".join(cfg_sources))
+    )
     add_check(
         "effective_config",
         "config",
         "INFO",
-        "当前仓库生效配置",
+        t("core.doctor.label_effective_config", "Effective repository config"),
         " | ".join(cfg_parts),
     )
 
@@ -380,16 +468,28 @@ def collect_doctor_status() -> Dict[str, Any]:
     prompt_store = get_prompt_store_stats()
     if prompt_store["exists"] and prompt_store["total_records"] > 0:
         ps_status = "OK"
-        ps_detail = (
-            f"{prompt_store['total_records']} 条用户提问 "
-            f"(保留 {prompt_store['retention_days']} 天 · {prompt_store['prompts_dir']})"
+        ps_detail = t(
+            "core.doctor.prompt_store_ready",
+            "{total} prompts (retention {days}d · {path})",
+            total=prompt_store["total_records"],
+            days=prompt_store["retention_days"],
+            path=prompt_store["prompts_dir"],
         )
     else:
         ps_status = "INFO"
-        ps_detail = (
-            f"尚未同步 (可运行 guard-prompts sync · 保留 {prompt_store['retention_days']} 天 · {prompt_store['prompts_dir']})"
+        ps_detail = t(
+            "core.doctor.prompt_store_empty",
+            "Not synced yet (run guard-prompts sync · retention {days}d · {path})",
+            days=prompt_store["retention_days"],
+            path=prompt_store["prompts_dir"],
         )
-    add_check("prompt_store", "audit", ps_status, "用户提问归集索引", ps_detail)
+    add_check(
+        "prompt_store",
+        "audit",
+        ps_status,
+        t("core.doctor.label_prompt_store", "User prompt archive index"),
+        ps_detail,
+    )
 
     # 10. JDK version (project-aware instead of hardcoded Java 8)
     cwd_stack = detect_repo_stack(os.getcwd())
@@ -397,8 +497,10 @@ def collect_doctor_status() -> Dict[str, Any]:
     expected_java_ver = cwd_stack.get("java_version") if cwd_stack.get("is_java_project") else None
     expected_java_src = cwd_stack.get("java_version_source") or "unknown"
 
+    no_java_label = t("core.doctor.java_not_detected", "java command not detected")
     jdk_status = "INFO"
-    jdk_raw = "未检测到 java 命令"
+    jdk_raw = no_java_label
+    jdk_available = False
     detected_major = None
     is_java8 = False
     matches_project = None
@@ -407,6 +509,7 @@ def collect_doctor_status() -> Dict[str, Any]:
         out = r.stdout + r.stderr
         first_line = out.splitlines()[0] if out.splitlines() else "Unknown"
         jdk_raw = first_line
+        jdk_available = True
         detected_major = parse_java_major(first_line)
         is_java8 = detected_major == 8
 
@@ -418,24 +521,49 @@ def collect_doctor_status() -> Dict[str, Any]:
                     "jdk",
                     "runtime",
                     "OK",
-                    "当前 JDK 版本",
-                    f"{first_line} (匹配项目期望 JDK {expected_java_ver or expected_java_major}, 来源: {expected_java_src})",
+                    t("core.doctor.label_jdk_current", "Current JDK version"),
+                    t(
+                        "core.doctor.jdk_match_detail",
+                        "{version} (matches project JDK {expected}, source: {source})",
+                        version=first_line,
+                        expected=expected_java_ver or expected_java_major,
+                        source=expected_java_src,
+                    ),
                 )
             else:
                 add_check(
                     "jdk",
                     "runtime",
                     "INFO",
-                    "当前系统默认 JDK",
-                    f"{first_line} (当前项目期望 JDK {expected_java_ver or expected_java_major} [来源: {expected_java_src}]，agent-verify 将自动定位)",
+                    t("core.doctor.label_jdk_default", "System default JDK"),
+                    t(
+                        "core.doctor.jdk_mismatch_detail",
+                        "{version} (project expects JDK {expected} [source: {source}]; agent-verify will auto-locate)",
+                        version=first_line,
+                        expected=expected_java_ver or expected_java_major,
+                        source=expected_java_src,
+                    ),
                 )
         else:
             jdk_status = "OK" if detected_major is not None else "INFO"
-            add_check("jdk", "runtime", jdk_status, "当前系统默认 JDK", first_line)
+            add_check(
+                "jdk",
+                "runtime",
+                jdk_status,
+                t("core.doctor.label_jdk_default", "System default JDK"),
+                first_line,
+            )
     except Exception:
-        add_check("jdk", "runtime", "INFO", "JDK 环境", "未检测到 java 命令")
+        add_check(
+            "jdk",
+            "runtime",
+            "INFO",
+            t("core.doctor.label_jdk_env", "JDK environment"),
+            no_java_label,
+        )
     jdk_info = {
         "status": jdk_status,
+        "available": jdk_available,
         "raw_version": jdk_raw,
         "detected_major": detected_major,
         "expected_version": expected_java_ver,
@@ -478,86 +606,185 @@ def format_doctor_text(report: Dict[str, Any]) -> str:
     """Format doctor diagnostics into the standard terminal output."""
     lines: List[str] = [
         "======================================================================",
-        f"  🏥 AI Local Guard (ai-guard v{report['version']}) 环境健康诊断",
+        t(
+            "core.doctor.header",
+            "  🏥 AI Local Guard (ai-guard v{version}) Environment Health Diagnostics",
+            version=report["version"],
+        ),
         "======================================================================",
     ]
 
     py = report["python"]
     if py["status"] == "OK":
-        lines.append(f"  [OK] Python 运行环境: {py['version']} (>= 3.7)")
+        lines.append(
+            t("core.doctor.fmt_python_ok", "  [OK] Python runtime: {version} (>= 3.7)", version=py["version"])
+        )
     else:
-        lines.append(f"  [FAIL] Python 运行环境: {py['version']} (需要 >= 3.7)")
+        lines.append(
+            t(
+                "core.doctor.fmt_python_fail",
+                "  [FAIL] Python runtime: {version} (requires >= 3.7)",
+                version=py["version"],
+            )
+        )
 
     git_info = report["git"]
     if git_info["status"] == "OK":
-        lines.append(f"  [OK] Git 环境: {git_info['version']}")
+        lines.append(
+            t("core.doctor.fmt_git_ok", "  [OK] Git environment: {version}", version=git_info["version"])
+        )
     else:
-        lines.append(f"  [FAIL] Git 环境异常: {git_info['version']}")
+        lines.append(
+            t(
+                "core.doctor.fmt_git_fail",
+                "  [FAIL] Git environment error: {version}",
+                version=git_info["version"],
+            )
+        )
 
     hp = report["hooks_path"]
     if hp["locked"]:
-        lines.append(f"  [OK] 全局 core.hooksPath 已正确锁定: {hp['current']}")
+        lines.append(
+            t(
+                "core.doctor.fmt_hooks_path_ok",
+                "  [OK] Global core.hooksPath locked: {current}",
+                current=hp["current"],
+            )
+        )
     else:
         lines.append(
-            f"  [WARN] 全局 core.hooksPath 当前为: '{hp['current']}', 推荐锁定为: '{hp['expected']}'"
+            t(
+                "core.doctor.fmt_hooks_path_warn",
+                "  [WARN] Global core.hooksPath is '{current}', recommended: '{expected}'",
+                current=hp["current"],
+                expected=hp["expected"],
+            )
         )
 
     hs = report["hooks_shims"]
     if hs["status"] != "FAIL":
         lines.append(
-            f"  [OK] Hooks 转发垫片完整: 共 {hs['executable']}/{hs['total']} 个钩子具备可执行权限"
+            t(
+                "core.doctor.fmt_hooks_shims_ok",
+                "  [OK] Hook forwarding shims complete: {executable}/{total} hooks executable",
+                executable=hs["executable"],
+                total=hs["total"],
+            )
         )
     else:
-        lines.append(f"  [FAIL] Hooks 目录不存在: {hs['hooks_dir']}")
+        lines.append(
+            t("core.doctor.fmt_hooks_dir_fail", "  [FAIL] Hooks directory missing: {path}", path=hs["hooks_dir"])
+        )
 
     for p in report["packs"]:
-        lines.append(f"  [OK] 规则包已加载: {p['name']} [{p['scope']}] ({p['rule_count']} 条规则)")
+        lines.append(
+            t(
+                "core.doctor.fmt_pack_ok",
+                "  [OK] Rule pack loaded: {name} [{scope}] ({count} rules)",
+                name=p["name"],
+                scope=p["scope"],
+                count=p["rule_count"],
+            )
+        )
 
     for tool in report["cli_tools"]:
         if tool["executable"]:
-            lines.append(f"  [OK] CLI 就绪: {tool['name']}")
+            lines.append(t("core.doctor.fmt_cli_ok", "  [OK] CLI ready: {name}", name=tool["name"]))
         elif tool["exists"]:
-            lines.append(f"  [WARN] CLI 缺少执行权限: {tool['path']}")
+            lines.append(
+                t(
+                    "core.doctor.fmt_cli_warn",
+                    "  [WARN] CLI missing executable permission: {path}",
+                    path=tool["path"],
+                )
+            )
         else:
-            lines.append(f"  [INFO] CLI 尚未部署: {tool['name']}")
+            lines.append(
+                t("core.doctor.fmt_cli_info", "  [INFO] CLI not deployed: {name}", name=tool["name"])
+            )
 
     for ag in report["agents"]:
         for item in (ag["hooks"], ag["rules"]):
             lines.append(f"  [{item['status']}] {item['label']}: {item['detail']}")
 
     vg = report["verify_gate"]
-    lines.append(f"  [INFO] pre-push 本地验证门禁策略: {vg['mode']} (可选: warn / error / off)")
+    lines.append(
+        t(
+            "core.doctor.fmt_verify_gate",
+            "  [INFO] pre-push local verify gate: {mode} (options: warn / error / off)",
+            mode=vg["mode"],
+        )
+    )
 
     pwg = report.get("precommit_warn_gate")
     if pwg:
-        lines.append(f"  [INFO] pre-commit WARN 阻断策略: {pwg['mode']} (默认 warn=仅告警放行 / error=WARN需修复或人为确认)")
+        lines.append(
+            t(
+                "core.doctor.fmt_precommit_warn_gate",
+                "  [INFO] pre-commit WARN gate policy: {mode} (default warn=warn-only / error=block WARN until fixed or confirmed)",
+                mode=pwg["mode"],
+            )
+        )
 
     ad = report["audit_dir"]
     if ad["writable"]:
-        lines.append(f"  [OK] 审计日志目录就绪 (可写): {ad['path']}")
+        lines.append(
+            t(
+                "core.doctor.fmt_audit_dir_ok",
+                "  [OK] Audit log directory ready (writable): {path}",
+                path=ad["path"],
+            )
+        )
     else:
-        lines.append(f"  [FAIL] 审计日志目录不可写: {ad['path']}")
+        lines.append(
+            t(
+                "core.doctor.fmt_audit_dir_fail",
+                "  [FAIL] Audit log directory not writable: {path}",
+                path=ad["path"],
+            )
+        )
 
     ps = report.get("prompt_store")
     if ps:
         if ps.get("exists") and ps.get("total_records", 0) > 0:
             lines.append(
-                f"  [OK] 用户提问归集索引: {ps['total_records']} 条 (保留 {ps['retention_days']} 天 · {ps['prompts_dir']})"
+                t(
+                    "core.doctor.fmt_prompt_store_ok",
+                    "  [OK] User prompt archive index: {total} records (retention {days}d · {path})",
+                    total=ps["total_records"],
+                    days=ps["retention_days"],
+                    path=ps["prompts_dir"],
+                )
             )
         else:
             lines.append(
-                f"  [INFO] 用户提问归集索引: 尚未同步 (可运行 guard-prompts sync · {ps['prompts_dir']})"
+                t(
+                    "core.doctor.fmt_prompt_store_info",
+                    "  [INFO] User prompt archive index: not synced (run guard-prompts sync · {path})",
+                    path=ps["prompts_dir"],
+                )
             )
 
     hl = report.get("hook_latency")
     if hl:
         if hl.get("budget_exceeded"):
             lines.append(
-                f"  [WARN] Hook 性能预算超限: PostToolUse p95={hl['post_tool_p95_ms']}ms > {int(hl['budget_ms'])}ms"
+                t(
+                    "core.doctor.fmt_hook_latency_warn",
+                    "  [WARN] Hook latency budget exceeded: PostToolUse p95={p95}ms > {budget}ms",
+                    p95=hl["post_tool_p95_ms"],
+                    budget=int(hl["budget_ms"]),
+                )
             )
         elif hl.get("samples", 0) > 0:
             lines.append(
-                f"  [OK] Hook 性能预算: p50={hl['p50_ms']}ms / p95={hl['p95_ms']}ms (样本 {hl['samples']} 条)"
+                t(
+                    "core.doctor.fmt_hook_latency_ok",
+                    "  [OK] Hook latency budget: p50={p50}ms / p95={p95}ms ({samples} samples)",
+                    p50=hl["p50_ms"],
+                    p95=hl["p95_ms"],
+                    samples=hl["samples"],
+                )
             )
 
     ec = report.get("effective_config")
@@ -570,31 +797,85 @@ def format_doctor_text(report: Dict[str, Any]) -> str:
             ec_parts.append(f"verify={','.join(ec['verify_modes'])}")
         if ec.get("toolchain"):
             ec_parts.append(f"toolchain={','.join(sorted(ec['toolchain'].keys()))}")
-        ec_parts.append(f"来源: {', '.join(ec.get('sources', ['defaults']))}")
-        lines.append(f"  [INFO] 当前生效配置: {' | '.join(ec_parts)}")
+        ec_parts.append(
+            t(
+                "core.doctor.config_sources",
+                "sources: {sources}",
+                sources=", ".join(ec.get("sources", ["defaults"])),
+            )
+        )
+        lines.append(
+            t(
+                "core.doctor.fmt_effective_config",
+                "  [INFO] Effective config: {summary}",
+                summary=" | ".join(ec_parts),
+            )
+        )
 
     jdk = report["jdk"]
+    no_java_label = t("core.doctor.java_not_detected", "java command not detected")
+    jdk_has_java = jdk.get(
+        "available",
+        bool(jdk.get("raw_version")) and jdk.get("raw_version") != no_java_label,
+    )
     if jdk.get("expected_major") is not None:
         exp_label = jdk.get("expected_version") or str(jdk["expected_major"])
         exp_src = jdk.get("expected_source") or "detected"
         if jdk.get("matches_project"):
-            lines.append(f"  [OK] 当前 JDK 版本: {jdk['raw_version']} (匹配项目期望 JDK {exp_label}, 来源: {exp_src})")
-        elif jdk["raw_version"] != "未检测到 java 命令":
             lines.append(
-                f"  [INFO] 当前系统默认 JDK: {jdk['raw_version']} (项目期望 JDK {exp_label} [来源: {exp_src}]，agent-verify 将自动定位)"
+                t(
+                    "core.doctor.fmt_jdk_ok_match",
+                    "  [OK] Current JDK version: {version} (matches project JDK {expected}, source: {source})",
+                    version=jdk["raw_version"],
+                    expected=exp_label,
+                    source=exp_src,
+                )
+            )
+        elif jdk_has_java:
+            lines.append(
+                t(
+                    "core.doctor.fmt_jdk_info_mismatch",
+                    "  [INFO] System default JDK: {version} (project expects JDK {expected} [source: {source}]; agent-verify will auto-locate)",
+                    version=jdk["raw_version"],
+                    expected=exp_label,
+                    source=exp_src,
+                )
             )
         else:
-            lines.append(f"  [INFO] 未检测到 java 命令 (项目期望 JDK {exp_label} [来源: {exp_src}])")
-    elif jdk["raw_version"] != "未检测到 java 命令":
-        lines.append(f"  [OK] 当前系统默认 JDK: {jdk['raw_version']}")
+            lines.append(
+                t(
+                    "core.doctor.fmt_jdk_info_missing_expected",
+                    "  [INFO] java command not detected (project expects JDK {expected} [source: {source}])",
+                    expected=exp_label,
+                    source=exp_src,
+                )
+            )
+    elif jdk_has_java:
+        lines.append(
+            t(
+                "core.doctor.fmt_jdk_ok_default",
+                "  [OK] System default JDK: {version}",
+                version=jdk["raw_version"],
+            )
+        )
     else:
-        lines.append("  [INFO] 未检测到 java 命令")
+        lines.append(t("core.doctor.fmt_jdk_info_missing", "  [INFO] java command not detected"))
 
     lines.append("======================================================================")
     if report["all_ok"]:
-        lines.append("  🎉 全部核心健康检查通过！守门员系统工作正常。")
+        lines.append(
+            t(
+                "core.doctor.footer_all_ok",
+                "  🎉 All core health checks passed! AI Local Guard is operating normally.",
+            )
+        )
     else:
-        lines.append("  ⚠️ 存在异常项，请根据上述提示处理。")
+        lines.append(
+            t(
+                "core.doctor.footer_has_issues",
+                "  ⚠️ Issues detected; please review the items above.",
+            )
+        )
     return "\n".join(lines)
 
 

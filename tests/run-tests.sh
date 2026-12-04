@@ -2092,7 +2092,7 @@ with tempfile.TemporaryDirectory() as td:
     subprocess.run(["'"$PROMPTS_BIN"'", "packet", "--since", "all", "--out", pkt_out], env=env, capture_output=True, text=True, check=True)
     with open(pkt_out, "r", encoding="utf-8") as fp:
         pkt_txt = fp.read()
-    assert "既有已激活规则基线" in pkt_txt
+    assert "Active Rules Baseline" in pkt_txt
     assert "LEGACY-001-SYNTAX" in pkt_txt
     assert "guard-audit --record-lesson" in pkt_txt
 ' >/dev/null 2>&1
@@ -2923,7 +2923,7 @@ public class TextProcessor {
 
     # 2. guard-review packet --mode code renders signals & updated checklist
     r_pkt = run([review, "packet", "--dir", td, "--staged", "--mode", "code"], td)
-    assert "DESIGN-002-LEGACY-BYPASS" in r_pkt.stdout and "历史主链路非侵入" in r_pkt.stdout, r_pkt.stdout
+    assert "DESIGN-002-LEGACY-BYPASS" in r_pkt.stdout and "Non-Intrusive Legacy Paths" in r_pkt.stdout, r_pkt.stdout
 
     # 3. ai-guard --staged surfaces design signals as advisory WARN (does not fail --strict)
     r_stg = run([guard, "--staged", "--no-audit", "--format", "json"], td)

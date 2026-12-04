@@ -70,7 +70,7 @@ def build_sarif_report(
                 "ruleId": rid,
                 "level": level,
                 "message": {
-                    "text": f"{v.message} | 修复建议: {v.fix_suggestion}"
+                    "text": f"{v.message} | Fix: {v.fix_suggestion}"
                 },
                 "locations": [
                     {

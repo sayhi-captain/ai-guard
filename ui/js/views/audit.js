@@ -17,10 +17,11 @@ import {
   showToast,
   svgEl,
 } from "../dom.js";
+import { localizeLogFileLabel, localizeStatusCode, t } from "../i18n.js";
 
 function renderTimelineChart(timeline) {
   if (!timeline || timeline.length === 0) {
-    return h("div", { className: "empty-state", text: "当前筛选条件下暂无时间序列事件。" });
+    return h("div", { className: "empty-state", text: t("audit.timelineEmpty") });
   }
 
   const slotCount = Math.max(4, timeline.length);
@@ -42,7 +43,13 @@ function renderTimelineChart(timeline) {
 
   const latestDay = timeline[timeline.length - 1];
   const formatDayReadout = (d) =>
-    `${d.date} · 拦截 ${d.interceptions || 0} · 业务绕过 ${d.dev_bypasses || 0} · release噪声 ${d.release_bypasses || 0} · Agent Hook ${d.agent_hooks || 0}`;
+    t("audit.dayReadout", {
+      date: d.date,
+      interceptions: d.interceptions || 0,
+      devBypasses: d.dev_bypasses || 0,
+      releaseBypasses: d.release_bypasses || 0,
+      agentHooks: d.agent_hooks || 0,
+    });
   const readoutBar = h("div", { className: "chart-readout", text: formatDayReadout(latestDay) });
 
   const svgChildren = [];
@@ -65,10 +72,10 @@ function renderTimelineChart(timeline) {
 
     const groupChildren = [];
     const segments = [
-      { key: "interceptions", cls: "bar-intercept", label: "拦截" },
-      { key: "dev_bypasses", cls: "bar-dev-bypass", label: "业务绕过" },
-      { key: "release_bypasses", cls: "bar-rel-noise", label: "release噪声" },
-      { key: "agent_hooks", cls: "bar-agent-hook", label: "Agent Hook" },
+      { key: "interceptions", cls: "bar-intercept", label: t("audit.segIntercept") },
+      { key: "dev_bypasses", cls: "bar-dev-bypass", label: t("audit.segDevBypass") },
+      { key: "release_bypasses", cls: "bar-rel-noise", label: t("audit.segRelNoise") },
+      { key: "agent_hooks", cls: "bar-agent-hook", label: t("audit.segAgentHook") },
     ];
 
     for (const seg of segments) {
@@ -128,10 +135,10 @@ function renderTimelineChart(timeline) {
     h(
       "div",
       { className: "chart-legend" },
-      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-intercept" }), "拦截"),
-      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-dev-bypass" }), "业务绕过"),
-      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-rel-noise" }), "release 带入噪声"),
-      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-agent-hook" }), "Agent Hook")
+      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-intercept" }), t("audit.segIntercept")),
+      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-dev-bypass" }), t("audit.segDevBypass")),
+      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-rel-noise" }), t("audit.segRelNoiseLegend")),
+      h("span", { className: "legend-item" }, h("span", { className: "legend-swatch swatch-agent-hook" }), t("audit.segAgentHook"))
     )
   );
 }
@@ -143,7 +150,7 @@ function openPromotionModal(ctx, promo) {
   const tabMd = h("button", {
     type: "button",
     className: "tab-btn active",
-    text: `规范条目 (${promo.target_rule_doc})`,
+    text: t("audit.promoTabDoc", { target: promo.target_rule_doc }),
     onClick: () => {
       activeTab = "markdown";
       tabMd.classList.add("active");
@@ -154,7 +161,7 @@ function openPromotionModal(ctx, promo) {
   const tabPy = h("button", {
     type: "button",
     className: "tab-btn",
-    text: `Python 规则骨架 (${promo.target_pack_dir})`,
+    text: t("audit.promoTabPy", { target: promo.target_pack_dir }),
     onClick: () => {
       activeTab = "python";
       tabPy.classList.add("active");
@@ -164,7 +171,11 @@ function openPromotionModal(ctx, promo) {
   });
 
   ctx.openModal({
-    title: `规则沉淀模板 · ${promo.tag} (累计 ${promo.count} 次, scope=${promo.scope})`,
+    title: t("audit.promoModalTitle", {
+      tag: promo.tag,
+      count: promo.count,
+      scope: promo.scope,
+    }),
     bodyNodes: [
       h("div", { className: "tabs" }, tabMd, tabPy),
       preEl,
@@ -174,24 +185,24 @@ function openPromotionModal(ctx, promo) {
         h("button", {
           type: "button",
           className: "btn btn-primary btn-sm",
-          text: "复制当前片段",
+          text: t("audit.copySnippetBtn"),
           onClick: () =>
             copyText(
               activeTab === "markdown" ? promo.markdown_snippet : promo.python_snippet,
-              activeTab === "markdown" ? "规范条目" : "规则骨架"
+              activeTab === "markdown" ? t("copy.ruleDoc") : t("copy.ruleSkeleton")
             ),
         }),
         h("button", {
           type: "button",
           className: "btn btn-secondary btn-sm",
-          text: "复制完整 Markdown 报告",
-          onClick: () => copyText(promo.full_markdown, "完整沉淀模板"),
+          text: t("audit.copyFullMdBtn"),
+          onClick: () => copyText(promo.full_markdown, t("copy.fullPromo")),
         }),
         h("button", {
           type: "button",
           className: "btn btn-ghost btn-sm",
-          text: `复制 CLI: guard-audit --promote-lesson ${promo.tag}`,
-          onClick: () => copyText(`guard-audit --promote-lesson ${promo.tag}`, "沉淀命令"),
+          text: t("audit.copyPromoCliBtn", { tag: promo.tag }),
+          onClick: () => copyText(`guard-audit --promote-lesson ${promo.tag}`, t("copy.promoCmd")),
         })
       ),
     ],
@@ -211,25 +222,27 @@ function buildEventDetailNodes(ctx, eventGroup, item, { inDrawer = false } = {})
       { className: "pill-row" },
       badgeForPack(item.pack),
       badgeForSeverity(item.severity),
-      item.is_release_noise ? h("span", { className: "badge badge-muted", text: "release 合并噪声" }) : null
+      item.is_release_noise
+        ? h("span", { className: "badge badge-muted", text: t("audit.releaseNoiseBadge") })
+        : null
     ),
     h(
       "div",
       { className: "kv-list" },
-      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: "仓库" }), h("span", { className: "kv-val", text: item.repo_path || "-" })),
-      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: "分支" }), h("span", { className: "kv-val", text: item.branch || "-" })),
-      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: "提交人" }), h("span", { className: "kv-val", text: item.commit_user || "-" })),
-      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: "位置 / 目标" }), h("span", { className: "kv-val", text: fileLoc }))
+      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: t("audit.fieldRepo") }), h("span", { className: "kv-val", text: item.repo_path || "-" })),
+      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: t("audit.fieldBranch") }), h("span", { className: "kv-val", text: item.branch || "-" })),
+      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: t("audit.fieldUser") }), h("span", { className: "kv-val", text: item.commit_user || "-" })),
+      h("div", { className: "kv-row" }, h("span", { className: "kv-key", text: t("audit.fieldLocation") }), h("span", { className: "kv-val", text: fileLoc }))
     ),
-    h("div", { className: "card-subtitle", text: isHook ? "触发内容 / 命令" : "命中代码行摘要" }),
+    h("div", { className: "card-subtitle", text: isHook ? t("audit.sectionTarget") : t("audit.sectionLine") }),
     h("pre", { className: "code-block", text: isHook ? item.target || "-" : item.line_content || "-" }),
-    h("div", { className: "card-subtitle", text: isHook ? "拦截原因" : "规则告警说明" }),
+    h("div", { className: "card-subtitle", text: isHook ? t("audit.sectionHookReason") : t("audit.sectionRuleMsg") }),
     h("p", { text: isHook ? item.reason || "-" : item.message || "-" }),
     item.bypass_reason
       ? h(
           "div",
           null,
-          h("div", { className: "card-subtitle", text: "豁免 / 绕过理由" }),
+          h("div", { className: "card-subtitle", text: t("audit.sectionBypassReason") }),
           h("pre", { className: "code-block", text: item.bypass_reason })
         )
       : null,
@@ -239,14 +252,14 @@ function buildEventDetailNodes(ctx, eventGroup, item, { inDrawer = false } = {})
       h("button", {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        text: "复制路径:行号",
-        onClick: () => copyText(fileLoc, "位置引用"),
+        text: t("audit.copyLocBtn"),
+        onClick: () => copyText(fileLoc, t("copy.location")),
       }),
       targetRuleId
         ? h("button", {
             type: "button",
             className: "btn btn-ghost btn-sm",
-            text: "在规则库查看",
+            text: t("audit.viewInRulesBtn"),
             onClick: () => {
               if (inDrawer) {
                 ctx.closeDrawer();
@@ -309,20 +322,20 @@ export async function renderAuditView(root, ctx) {
       h(
         "div",
         null,
-        h("h1", { className: "page-title", text: "长周期审计与规则进化" }),
+        h("h1", { className: "page-title", text: t("audit.pageTitle") }),
         h("p", {
           className: "page-subtitle",
-          text: "剥离 release/* 合并噪声评估真实误报率 · 识别 ≥2 次复发聚簇并沉淀为硬规则",
+          text: t("audit.pageSubtitle"),
         })
       ),
       h("button", {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        text: "复制 CLI: guard-audit",
+        text: t("audit.copyAuditCliBtn"),
         onClick: () =>
           copyText(
             `guard-audit${sinceParam ? ` --since ${sinceParam}` : ""}`,
-            "审计命令"
+            t("copy.auditCmd")
           ),
       })
     )
@@ -336,10 +349,12 @@ export async function renderAuditView(root, ctx) {
         h(
           "div",
           null,
-          h("div", { className: "alert-banner-title", text: "关键冻结红线被业务分支绕过（严禁放宽规则）" }),
+          h("div", { className: "alert-banner-title", text: t("audit.frozenAlertTitle") }),
           h("div", {
             className: "alert-banner-desc",
-            text: frozenAlerts.map((a) => `${a.rule_id} (${a.count} 次)`).join(" · ") + " — 请点击下方矩阵行复核涉事代码。",
+            text:
+              frozenAlerts.map((a) => `${a.rule_id} (${t("audit.countUnit", { count: a.count })})`).join(" · ") +
+              t("audit.frozenAlertSuffix"),
           })
         )
       )
@@ -354,7 +369,7 @@ export async function renderAuditView(root, ctx) {
         h(
           "div",
           null,
-          h("div", { className: "alert-banner-title", text: "存在疑似过严/高豁免率弹性规则 (≥30%)" }),
+          h("div", { className: "alert-banner-title", text: t("audit.strictAlertTitle") }),
           h("div", {
             className: "alert-banner-desc",
             text: strictCandidates.map((c) => `${c.rule_id} (${c.ratio}%)`).join(" · "),
@@ -384,7 +399,7 @@ export async function renderAuditView(root, ctx) {
         }
       },
     },
-    h("div", { className: "kpi-label", text: "拦截事件总数" }),
+    h("div", { className: "kpi-label", text: t("audit.kpiIntercepts") }),
     h("div", { className: "kpi-value", text: String(summary.interceptions_total || 0) }),
     h("div", {
       className: "kpi-meta",
@@ -407,14 +422,17 @@ export async function renderAuditView(root, ctx) {
         }
       },
     },
-    h("div", { className: "kpi-label", text: "业务真实豁免率" }),
+    h("div", { className: "kpi-label", text: t("audit.kpiBypassRate") }),
     h("div", {
       className: `kpi-value ${(summary.dev_bypass_rate || 0) >= 30 ? "kpi-value-warn" : "kpi-value-ok"}`,
       text: `${summary.dev_bypass_rate || 0}%`,
     }),
     h("div", {
       className: "kpi-meta",
-      text: `业务绕过 ${summary.bypasses_dev || 0} 次 · 已剥离 release 噪声 ${summary.bypasses_release_noise || 0} 次`,
+      text: t("audit.kpiBypassMeta", {
+        dev: summary.bypasses_dev || 0,
+        rel: summary.bypasses_release_noise || 0,
+      }),
     })
   );
 
@@ -429,12 +447,12 @@ export async function renderAuditView(root, ctx) {
         }
       },
     },
-    h("div", { className: "kpi-label", text: "冻结红线绕过" }),
+    h("div", { className: "kpi-label", text: t("audit.kpiFrozen") }),
     h("div", {
       className: `kpi-value ${(summary.frozen_bypass_count || 0) > 0 ? "kpi-value-error" : "kpi-value-ok"}`,
       text: String(summary.frozen_bypass_count || 0),
     }),
-    h("div", { className: "kpi-meta", text: "LOCK-BAN / TX-ISOLATION 等核心红线" })
+    h("div", { className: "kpi-meta", text: t("audit.kpiFrozenMeta") })
   );
 
   const kpiClusters = h(
@@ -448,14 +466,17 @@ export async function renderAuditView(root, ctx) {
         }
       },
     },
-    h("div", { className: "kpi-label", text: "≥2 次待沉淀聚簇" }),
+    h("div", { className: "kpi-label", text: t("audit.kpiClusters") }),
     h("div", {
       className: `kpi-value ${(summary.pending_clusters_count || 0) > 0 ? "kpi-value-warn" : ""}`,
       text: String(summary.pending_clusters_count || 0),
     }),
     h("div", {
       className: "kpi-meta",
-      text: `静态复发 ${clusters.repeated_rules.length} · 人工踩坑 ${clusters.repeated_lessons.length}`,
+      text: t("audit.kpiClustersMeta", {
+        rules: clusters.repeated_rules.length,
+        lessons: clusters.repeated_lessons.length,
+      }),
     })
   );
 
@@ -468,14 +489,14 @@ export async function renderAuditView(root, ctx) {
     h(
       "div",
       { className: "card-header" },
-      h("h3", { className: "card-title", text: "每日拦截与豁免趋势" }),
-      h("span", { className: "card-subtitle", text: "悬停或聚焦柱段查看单日明细" })
+      h("h3", { className: "card-title", text: t("audit.trendTitle") }),
+      h("span", { className: "card-subtitle", text: t("audit.trendSub") })
     ),
     renderTimelineChart(auditData.timeline || [])
   );
 
   const eventsContainer = h("div", { className: "master-table-scroll" });
-  const eventInspectorCard = h("aside", { className: "card inspector-pane", "aria-label": "事件详情面板" });
+  const eventInspectorCard = h("aside", { className: "card inspector-pane", "aria-label": t("audit.inspectorAria") });
   const selectedRuleBadge = h("span", { className: "badge badge-info hidden" });
   let eventRowMap = new Map();
 
@@ -487,7 +508,7 @@ export async function renderAuditView(root, ctx) {
     clearEl(eventInspectorCard);
     if (!item) {
       eventInspectorCard.appendChild(
-        h("div", { className: "empty-state", text: "选择左侧任意事件行，即可在此固定面板查看上下文代码、豁免原因并跳转到规则。" })
+        h("div", { className: "empty-state", text: t("audit.inspectorEmpty") })
       );
       return;
     }
@@ -525,9 +546,9 @@ export async function renderAuditView(root, ctx) {
 
   async function refreshEventsList() {
     clearEl(eventsContainer);
-    eventsContainer.appendChild(h("div", { className: "card-subtitle", text: "正在加载明细..." }));
+    eventsContainer.appendChild(h("div", { className: "card-subtitle", text: t("audit.loadingEvents") }));
     if (viewState.selectedRule) {
-      selectedRuleBadge.textContent = `已按规则过滤: ${viewState.selectedRule} ✕`;
+      selectedRuleBadge.textContent = t("audit.filteredByRule", { ruleId: viewState.selectedRule });
       selectedRuleBadge.classList.remove("hidden");
     } else {
       selectedRuleBadge.classList.add("hidden");
@@ -549,7 +570,7 @@ export async function renderAuditView(root, ctx) {
       eventRowMap = new Map();
       const items = evData.items || [];
       if (items.length === 0) {
-        eventsContainer.appendChild(h("div", { className: "empty-state", text: "当前筛选条件下暂无事件记录。" }));
+        eventsContainer.appendChild(h("div", { className: "empty-state", text: t("audit.eventsEmpty") }));
         renderEventInspector(null);
         return;
       }
@@ -571,11 +592,16 @@ export async function renderAuditView(root, ctx) {
               h(
                 "tr",
                 null,
-                h("th", { text: "时间" }),
-                h("th", { text: "规则 / Agent" }),
-                h("th", { text: "仓库 / 分支" }),
-                h("th", { text: "目标位置" }),
-                h("th", { text: viewState.eventGroup === "bypasses" ? "豁免理由" : "命中摘要" })
+                h("th", { text: t("audit.colTime") }),
+                h("th", { text: t("audit.colRuleAgent") }),
+                h("th", { text: t("audit.colRepoBranch") }),
+                h("th", { text: t("audit.colTarget") }),
+                h("th", {
+                  text:
+                    viewState.eventGroup === "bypasses"
+                      ? t("audit.colBypassReason")
+                      : t("audit.colMatchSummary"),
+                })
               )
             ),
             h(
@@ -595,7 +621,9 @@ export async function renderAuditView(root, ctx) {
                       { className: "pill-row" },
                       badgeForSeverity(item.severity),
                       h("code", { text: item.rule_id || "-" }),
-                      item.is_release_noise ? h("span", { className: "badge badge-muted", text: "release噪声" }) : null
+                      item.is_release_noise
+                        ? h("span", { className: "badge badge-muted", text: t("audit.releaseNoiseShort") })
+                        : null
                     );
 
                 const col4 = isHook
@@ -656,11 +684,11 @@ export async function renderAuditView(root, ctx) {
     h(
       "div",
       { className: "card-header" },
-      h("h3", { className: "card-title", text: "规则执行健康度矩阵" }),
-      h("span", { className: "card-subtitle", text: "点击行过滤下方事件流水" })
+      h("h3", { className: "card-title", text: t("audit.matrixTitle") }),
+      h("span", { className: "card-subtitle", text: t("audit.matrixSub") })
     ),
     matrix.length === 0
-      ? h("div", { className: "empty-state", text: "当前窗口内暂无规则命中数据。" })
+      ? h("div", { className: "empty-state", text: t("audit.matrixEmpty") })
       : h(
           "div",
           { className: "table-wrap" },
@@ -673,13 +701,13 @@ export async function renderAuditView(root, ctx) {
               h(
                 "tr",
                 null,
-                h("th", { text: "规则 ID" }),
-                h("th", { text: "包" }),
-                h("th", { className: "num-cell", text: "拦截" }),
-                h("th", { className: "num-cell", text: "业务绕过" }),
-                h("th", { className: "num-cell", text: "release带入" }),
-                h("th", { text: "业务豁免率" }),
-                h("th", { text: "状态评估" })
+                h("th", { text: t("audit.colRuleId") }),
+                h("th", { text: t("audit.colPack") }),
+                h("th", { className: "num-cell", text: t("audit.colIntercepts") }),
+                h("th", { className: "num-cell", text: t("audit.colDevBypass") }),
+                h("th", { className: "num-cell", text: t("audit.colRelNoise") }),
+                h("th", { text: t("audit.colDevRate") }),
+                h("th", { text: t("audit.colStatus") })
               )
             ),
             h(
@@ -712,7 +740,9 @@ export async function renderAuditView(root, ctx) {
                       "div",
                       { className: "pill-row" },
                       h("code", { text: row.rule_id }),
-                      row.is_frozen ? h("span", { className: "badge badge-frozen", text: "冻结红线" }) : null
+                      row.is_frozen
+                        ? h("span", { className: "badge badge-frozen", text: t("common.frozenRedline") })
+                        : null
                     )
                   ),
                   h("td", null, badgeForPack(row.pack)),
@@ -725,7 +755,7 @@ export async function renderAuditView(root, ctx) {
                     h("div", { className: "mono", text: `${row.dev_bypass_rate}%` }),
                     h("progress", { className: meterCls, value: row.dev_bypass_rate, max: 100 })
                   ),
-                  h("td", null, badgeForStatusCode(row.status_code, row.status_label))
+                  h("td", null, badgeForStatusCode(row.status_code, localizeStatusCode(row.status_code, row.status_label)))
                 );
                 tr.dataset.ruleId = row.rule_id;
                 matrixRows.push(tr);
@@ -741,28 +771,28 @@ export async function renderAuditView(root, ctx) {
 
   // Event Explorer Split Layout
   const tabDefs = [
-    { id: "interceptions", label: "拦截事件" },
-    { id: "bypasses", label: "绕过 / 豁免明细" },
-    { id: "agent_hooks", label: "Agent 实时拦截" },
+    { id: "interceptions", label: t("audit.tabInterceptions") },
+    { id: "bypasses", label: t("audit.tabBypasses") },
+    { id: "agent_hooks", label: t("audit.tabAgentHooks") },
   ];
   const tabsRow = h(
     "div",
     { className: "tabs" },
-    tabDefs.map((t) => {
+    tabDefs.map((tabDef) => {
       const btn = h("button", {
         type: "button",
-        className: `tab-btn${t.id === viewState.eventGroup ? " active" : ""}`,
-        text: t.label,
+        className: `tab-btn${tabDef.id === viewState.eventGroup ? " active" : ""}`,
+        text: tabDef.label,
         onClick: () => {
-          viewState.eventGroup = t.id;
+          viewState.eventGroup = tabDef.id;
           viewState.selectedEventKey = "";
           for (const [tid, tb] of Object.entries(tabBtns)) {
-            tb.classList.toggle("active", tid === t.id);
+            tb.classList.toggle("active", tid === tabDef.id);
           }
           refreshEventsList();
         },
       });
-      tabBtns[t.id] = btn;
+      tabBtns[tabDef.id] = btn;
       return btn;
     })
   );
@@ -776,7 +806,7 @@ export async function renderAuditView(root, ctx) {
   const searchInput = h("input", {
     type: "search",
     className: "input",
-    placeholder: "搜索规则 / 文件 / 分支 / 理由...",
+    placeholder: t("audit.searchPlaceholder"),
   });
   let searchTimer = null;
   searchInput.addEventListener("input", () => {
@@ -793,7 +823,7 @@ export async function renderAuditView(root, ctx) {
     h(
       "div",
       { className: "card-header" },
-      h("h3", { className: "card-title", text: "事件明细追溯" }),
+      h("h3", { className: "card-title", text: t("audit.explorerTitle") }),
       selectedRuleBadge
     ),
     tabsRow,
@@ -805,7 +835,7 @@ export async function renderAuditView(root, ctx) {
         "label",
         { className: "checkbox-label" },
         hideNoiseCheckbox,
-        h("span", { text: "隐藏 release/* 分支带入噪声" })
+        h("span", { text: t("audit.hideReleaseNoise") })
       )
     ),
     eventsContainer
@@ -814,18 +844,18 @@ export async function renderAuditView(root, ctx) {
   root.appendChild(h("div", { className: "split-layout" }, explorerMasterCard, eventInspectorCard));
 
   // >=2 Lesson Promotion & Recording Workbench
-  const tagInput = h("input", { type: "text", className: "input", placeholder: "标签 (如 DTO_TIME)", required: true });
+  const tagInput = h("input", { type: "text", className: "input", placeholder: t("audit.tagPlaceholder"), required: true });
   const scopeSelect = h(
     "select",
     { className: "control-select" },
-    h("option", { value: "team", text: "team (团队)" }),
-    h("option", { value: "core", text: "core (全语言核心)" }),
-    h("option", { value: "java", text: "java (Java 语言包)" })
+    h("option", { value: "team", text: t("audit.scopeTeam") }),
+    h("option", { value: "core", text: t("audit.scopeCore") }),
+    h("option", { value: "java", text: t("audit.scopeJava") })
   );
   const summaryInput = h("input", {
     type: "text",
     className: "input",
-    placeholder: "用人话描述踩坑根因与约束（累计 >=2 次触发沉淀）",
+    placeholder: t("audit.summaryPlaceholder"),
     required: true,
   });
 
@@ -844,21 +874,21 @@ export async function renderAuditView(root, ctx) {
           });
           showToast(
             res.promotion_ready
-              ? `已记录 ${res.record.tag}（累计 ${res.tag_count} 次，已达沉淀阈值！）`
-              : `已记录踩坑 ${res.record.tag}`
+              ? t("audit.lessonRecordedReady", { tag: res.record.tag, count: res.tag_count })
+              : t("audit.lessonRecorded", { tag: res.record.tag })
           );
           tagInput.value = "";
           summaryInput.value = "";
           await ctx.reload();
         } catch (err) {
-          showToast(err.message || "记录失败", "error");
+          showToast(err.message || t("audit.recordFailed"), "error");
         }
       },
     },
-    h("label", { className: "form-field" }, h("span", { text: "踩坑标签 (TAG)" }), tagInput),
-    h("label", { className: "form-field" }, h("span", { text: "归属包" }), scopeSelect),
-    h("label", { className: "form-field" }, h("span", { text: "踩坑摘要" }), summaryInput),
-    h("button", { type: "submit", className: "btn btn-primary", text: "记录踩坑" })
+    h("label", { className: "form-field" }, h("span", { text: t("audit.fieldTag") }), tagInput),
+    h("label", { className: "form-field" }, h("span", { text: t("audit.fieldScope") }), scopeSelect),
+    h("label", { className: "form-field" }, h("span", { text: t("audit.fieldSummary") }), summaryInput),
+    h("button", { type: "submit", className: "btn btn-primary", text: t("audit.recordBtn") })
   );
 
   const promotionCard = h(
@@ -867,8 +897,8 @@ export async function renderAuditView(root, ctx) {
     h(
       "div",
       { className: "card-header" },
-      h("h3", { className: "card-title", text: "≥2 次踩坑聚簇与规则沉淀工作台" }),
-      h("span", { className: "card-subtitle", text: "同类问题出现 ≥2 次即固化为 AGENTS.md 规范或静态规则" })
+      h("h3", { className: "card-title", text: t("audit.promoCardTitle") }),
+      h("span", { className: "card-subtitle", text: t("audit.promoCardSub") })
     ),
     lessonForm,
     h(
@@ -877,9 +907,9 @@ export async function renderAuditView(root, ctx) {
       h(
         "div",
         { className: "card" },
-        h("h4", { className: "card-title", text: "人工踩坑待沉淀聚簇 (≥2 次)" }),
+        h("h4", { className: "card-title", text: t("audit.manualClustersTitle") }),
         clusters.repeated_lessons.length === 0
-          ? h("div", { className: "empty-state", text: "暂无达到 ≥2 次阈值的人工踩坑标签。" })
+          ? h("div", { className: "empty-state", text: t("audit.manualClustersEmpty") })
           : h(
               "div",
               { className: "kv-list" },
@@ -890,19 +920,25 @@ export async function renderAuditView(root, ctx) {
                   h(
                     "div",
                     null,
-                    h("div", { className: "pill-row" }, h("code", { text: item.tag }), badgeForPack(item.scope), h("span", { className: "badge badge-warn", text: `${item.count} 次` })),
+                    h(
+                      "div",
+                      { className: "pill-row" },
+                      h("code", { text: item.tag }),
+                      badgeForPack(item.scope),
+                      h("span", { className: "badge badge-warn", text: t("audit.countUnit", { count: item.count }) })
+                    ),
                     h("div", { className: "card-subtitle", text: item.latest_summary })
                   ),
                   h("button", {
                     type: "button",
                     className: "btn btn-primary btn-sm",
-                    text: "生成沉淀骨架",
+                    text: t("audit.generateSkeletonBtn"),
                     onClick: async () => {
                       try {
                         const promo = await fetchLessonPromotion(item.tag);
                         openPromotionModal(ctx, promo);
                       } catch (err) {
-                        showToast(err.message || "生成失败", "error");
+                        showToast(err.message || t("audit.generateFailed"), "error");
                       }
                     },
                   })
@@ -913,9 +949,9 @@ export async function renderAuditView(root, ctx) {
       h(
         "div",
         { className: "card" },
-        h("h4", { className: "card-title", text: "静态规则高频复发 (≥2 次)" }),
+        h("h4", { className: "card-title", text: t("audit.ruleClustersTitle") }),
         clusters.repeated_rules.length === 0
-          ? h("div", { className: "empty-state", text: "暂无累计 ≥2 次的静态规则复发聚簇。" })
+          ? h("div", { className: "empty-state", text: t("audit.ruleClustersEmpty") })
           : h(
               "div",
               { className: "kv-list" },
@@ -926,13 +962,22 @@ export async function renderAuditView(root, ctx) {
                   h(
                     "div",
                     null,
-                    h("div", { className: "pill-row" }, h("code", { text: item.rule_id }), badgeForPack(item.pack), h("span", { className: "badge badge-warn", text: `${item.count} 次` })),
-                    h("div", { className: "card-subtitle", text: `仓库: ${(item.repos || []).join(", ") || "-"}` })
+                    h(
+                      "div",
+                      { className: "pill-row" },
+                      h("code", { text: item.rule_id }),
+                      badgeForPack(item.pack),
+                      h("span", { className: "badge badge-warn", text: t("audit.countUnit", { count: item.count }) })
+                    ),
+                    h("div", {
+                      className: "card-subtitle",
+                      text: t("audit.reposPrefix", { repos: (item.repos || []).join(", ") || "-" }),
+                    })
                   ),
                   h("button", {
                     type: "button",
                     className: "btn btn-secondary btn-sm",
-                    text: "筛选明细",
+                    text: t("audit.filterEventsBtn"),
                     onClick: () => {
                       viewState.selectedRule = item.rule_id;
                       for (const mr of matrixRows) {
@@ -950,7 +995,7 @@ export async function renderAuditView(root, ctx) {
       ? h(
           "div",
           { className: "kv-list" },
-          h("div", { className: "card-subtitle", text: `最近人工踩坑记录 (${lessons.length} 条)` }),
+          h("div", { className: "card-subtitle", text: t("audit.recentLessons", { count: lessons.length }) }),
           lessons.slice(0, 6).map((ls) =>
             h(
               "div",
@@ -966,13 +1011,13 @@ export async function renderAuditView(root, ctx) {
               h("button", {
                 type: "button",
                 className: "btn btn-ghost btn-sm",
-                text: "预览骨架",
+                text: t("audit.previewSkeletonBtn"),
                 onClick: async () => {
                   try {
                     const promo = await fetchLessonPromotion(ls.tag);
                     openPromotionModal(ctx, promo);
                   } catch (err) {
-                    showToast(err.message || "生成失败", "error");
+                    showToast(err.message || t("audit.generateFailed"), "error");
                   }
                 },
               })
@@ -989,23 +1034,23 @@ export async function renderAuditView(root, ctx) {
   const archiveBtn = h("button", {
     type: "button",
     className: "btn btn-danger btn-sm",
-    text: "归档当前日志",
+    text: t("audit.archiveBtn"),
     onClick: async () => {
       if (!archiveArmed) {
         archiveArmed = true;
-        archiveBtn.textContent = "再次点击确认安全归档至 audit/archive/";
+        archiveBtn.textContent = t("audit.archiveConfirmBtn");
         window.setTimeout(() => {
           archiveArmed = false;
-          archiveBtn.textContent = "归档当前日志";
+          archiveBtn.textContent = t("audit.archiveBtn");
         }, 5000);
         return;
       }
       try {
         const res = await postArchiveLogs();
-        showToast(`已安全归档 ${res.count || 0} 个日志文件`);
+        showToast(t("audit.archiveSuccess", { count: res.count || 0 }));
         await ctx.reload();
       } catch (err) {
-        showToast(err.message || "归档失败", "error");
+        showToast(err.message || t("audit.archiveFailed"), "error");
       }
     },
   });
@@ -1017,7 +1062,7 @@ export async function renderAuditView(root, ctx) {
       h(
         "div",
         { className: "card-header" },
-        h("h3", { className: "card-title", text: "审计日志存储与安全归档" }),
+        h("h3", { className: "card-title", text: t("audit.storageTitle") }),
         archiveBtn
       ),
       h(
@@ -1027,14 +1072,17 @@ export async function renderAuditView(root, ctx) {
           h(
             "div",
             { className: "kpi-card" },
-            h("div", { className: "kpi-label", text: `${f.label} (${f.name})` }),
+            h("div", { className: "kpi-label", text: `${localizeLogFileLabel(f.name, f.label)} (${f.name})` }),
             h("div", { className: "kpi-value", text: formatBytes(f.size_bytes) }),
             h("progress", {
               className: `progress-meter ${f.needs_archive ? "progress-meter-warn" : "progress-meter-ok"}`,
               value: f.rotate_pct || 0,
               max: 100,
             }),
-            h("div", { className: "kpi-meta", text: `${f.line_count} 条 · 10MB 自动轮转 (${f.rotate_pct}%)` })
+            h("div", {
+              className: "kpi-meta",
+              text: t("audit.logFileMeta", { lines: f.line_count, pct: f.rotate_pct }),
+            })
           )
         )
       ),
@@ -1042,7 +1090,7 @@ export async function renderAuditView(root, ctx) {
         ? h(
             "div",
             { className: "pill-row" },
-            h("span", { className: "card-subtitle", text: "历史归档:" }),
+            h("span", { className: "card-subtitle", text: t("audit.archivesLabel") }),
             logStats.archives.slice(0, 6).map((a) =>
               h("span", { className: "badge badge-muted", text: `${a.name} (${formatBytes(a.size_bytes)})` })
             )

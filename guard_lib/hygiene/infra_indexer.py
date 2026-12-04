@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Infra Indexer & Duplicate Utility Detector (基建单一信息源索引 & 重复造轮子检测)
----------------------------------------------------------------------------
+Infra Indexer & Duplicate Utility Detector (Single-Source Utility Index & Duplication Check)
+--------------------------------------------------------------------------------------------
 Scans *Util.java / *Utils.java / *Helper.java / *Converter.java / *Constants.java
 to uncover duplicate helper classes/methods and generate an AGENT-readable index.
 """
@@ -12,6 +12,7 @@ import re
 from typing import Any, Dict, List, Set
 
 from guard_lib.core.git_utils import GLOBAL_TOOL_DIRS, ROOT_BUILD_DIRS, is_ignored, load_guardignore
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.tokenizer import mask_comments
 from guard_lib.hygiene.content_dedup import scan_content_duplicates
@@ -169,23 +170,38 @@ def scan_dup_utils(repo_path: str) -> Dict[str, Any]:
 def render_infra_index(scan_result: Dict[str, Any]) -> str:
     """Render a concise Markdown single-source-of-truth index of existing utilities."""
     lines = [
-        "# 既有基建与工具类单一信息源索引 (Infra Index)",
+        t("hygiene.infra_indexer.title", "# Existing Infrastructure & Utility Index (Infra Index)"),
         "",
-        "> AI Agent 在新增工具方法前**必须先检索本索引**，严禁重复造轮子。",
+        t(
+            "hygiene.infra_indexer.notice",
+            "> AI agents **must search this index before adding new helper methods** to avoid reinventing existing utilities.",
+        ),
         "",
-        "| 模块 / 类名 | 包名 / 目录 | 路径 | 暴露方法 / 导出符号 |",
+        t(
+            "hygiene.infra_indexer.table_header",
+            "| Module / Class | Package / Dir | Path | Exported Methods / Symbols |",
+        ),
         "| :--- | :--- | :--- | :--- |",
     ]
     for item in scan_result.get("util_classes", []):
         methods_str = ", ".join(f"`{m}()`" for m in item["methods"][:8])
         if len(item["methods"]) > 8:
-            methods_str += f" 等共 {len(item['methods'])} 个"
+            methods_str += t(
+                "hygiene.infra_indexer.methods_more",
+                " ({count} total)",
+                count=len(item["methods"]),
+            )
         if not methods_str:
             methods_str = "-"
         lines.append(
             f"| `{item['class']}` | `{item['package']}` | `{item['file']}` | {methods_str} |"
         )
     if not scan_result.get("util_classes"):
-        lines.append("| (暂无 `*Util`/`*Helper` 或 TS/JS 工具模块) | - | - | - |")
+        lines.append(
+            t(
+                "hygiene.infra_indexer.empty_row",
+                "| (No `*Util`/`*Helper` or TS/JS utility modules found) | - | - | - |",
+            )
+        )
     lines.append("")
     return "\n".join(lines)

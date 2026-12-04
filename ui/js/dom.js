@@ -1,5 +1,7 @@
 // Safe DOM creation, formatting, and clipboard utilities (zero innerHTML for untrusted data).
 
+import { t } from "./i18n.js";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 export function h(tag, props, ...children) {
@@ -83,11 +85,12 @@ export function showToast(message, tone = "ok") {
   }, 2600);
 }
 
-export async function copyText(text, label = "内容") {
+export async function copyText(text, label) {
   const value = String(text || "");
   if (!value) {
     return;
   }
+  const resolvedLabel = label || t("copy.defaultLabel");
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       await navigator.clipboard.writeText(value);
@@ -100,10 +103,10 @@ export async function copyText(text, label = "内容") {
       document.execCommand("copy");
       ta.remove();
     }
-    showToast(`已复制${label}`);
+    showToast(t("copy.success", { label: resolvedLabel }));
   } catch (err) {
     console.warn("Clipboard copy failed:", err);
-    showToast(`复制${label}失败，请手动复制`, "error");
+    showToast(t("copy.failed", { label: resolvedLabel }), "error");
   }
 }
 

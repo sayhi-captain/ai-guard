@@ -21,23 +21,23 @@ _SECRET_FILE_EXTS = [
 _KNOWN_TOKEN_RES: List[Tuple[re.Pattern, str]] = [
     (
         re.compile(r"-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|DSA\s+)?PRIVATE\s+KEY-----"),
-        "检测到硬编码私钥内容 (PRIVATE KEY)",
+        "hardcoded private key content (PRIVATE KEY)",
     ),
     (
         re.compile(r"""(?:['"\s=:])(AKIA[0-9A-Z]{16})(?:['"\s,;]|$)"""),
-        "检测到疑似硬编码 AWS Access Key ID (AKIA...)",
+        "suspected hardcoded AWS Access Key ID (AKIA...)",
     ),
     (
         re.compile(r"""(?:['"\s=:])(LTAI[A-Za-z0-9]{12,24})(?:['"\s,;]|$)"""),
-        "检测到疑似硬编码阿里云 AccessKey ID (LTAI...)",
+        "suspected hardcoded Aliyun AccessKey ID (LTAI...)",
     ),
     (
         re.compile(r"""(?:['"\s=:])(gh[pousr]_[A-Za-z0-9]{20,})(?:['"\s,;]|$)"""),
-        "检测到疑似硬编码 GitHub Personal/App Token",
+        "suspected hardcoded GitHub Personal/App Token",
     ),
     (
         re.compile(r"""(?:['"\s=:])(sk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,})(?:['"\s,;]|$)"""),
-        "检测到疑似硬编码 API Secret Key (sk-...)",
+        "suspected hardcoded API Secret Key (sk-...)",
     ),
 ]
 
@@ -112,7 +112,7 @@ def check_hardcoded_secrets(file_path: str, masked_content: str) -> List[Tuple[i
             token_val = m.group(1) if m.lastindex else m.group(0)
             if "PRIVATE" not in token_val and _looks_like_placeholder(token_val):
                 continue
-            findings.append((idx, _mask_snippet(line), f"【安全红线】{msg}，严禁提交明文凭据至代码仓库"))
+            findings.append((idx, _mask_snippet(line), f"[Security Redline] Detected {msg}; never commit plaintext credentials to source control"))
             seen_lines.add(idx)
             matched = True
             break
@@ -126,7 +126,7 @@ def check_hardcoded_secrets(file_path: str, masked_content: str) -> List[Tuple[i
                     (
                         idx,
                         _mask_snippet(line),
-                        "【安全红线】检测到业务代码/配置中硬编码密钥字面量，请改用配置中心 / KMS / 环境变量注入",
+                        "[Security Redline] Detected hardcoded secret literal in code/config; inject via config center, KMS, or environment variables",
                     )
                 )
                 seen_lines.add(idx)
@@ -136,14 +136,14 @@ def check_hardcoded_secrets(file_path: str, masked_content: str) -> List[Tuple[i
 _RAW_CORE_SECURITY_RULES = [
     {
         "id": "SECURITY-001-HARDCODED-SECRET",
-        "name": "硬编码云凭据/API密钥/私钥检测",
+        "name": "Hardcoded cloud credentials / API keys / private keys",
         "severity": "ERROR",
         "strict_upgrade": True,
         "file_types": _SECRET_FILE_EXTS,
         "applies_to_file": is_non_test_security_file,
         "patterns": [],
         "checker": check_hardcoded_secrets,
-        "fix": "移除明文密钥并立即轮换泄露凭据；统一通过加密配置中心、KMS 或运行时环境变量注入。",
+        "fix": "Remove plaintext secrets and rotate leaked credentials immediately; inject via encrypted config center, KMS, or runtime environment variables.",
     },
 ]
 

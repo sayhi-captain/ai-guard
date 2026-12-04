@@ -19,6 +19,7 @@ if BASE_DIR not in sys.path:
 from guard_lib import VERSION
 from guard_lib.core.audit_analytics import parse_since
 from guard_lib.core.cli_io import write_or_print
+from guard_lib.core.i18n import t
 from guard_lib.prompts import (
     DEFAULT_MAX_PROMPT_CHARS,
     DEFAULT_RETENTION_DAYS,
@@ -33,77 +34,94 @@ from guard_lib.prompts import (
 
 
 def _write_or_print(text: str, out_path: str = "") -> None:
-    write_or_print(text, out_path=out_path, label="已生成习惯分析数据包")
+    write_or_print(
+        text,
+        out_path=out_path,
+        label=t("bin.prompts.packet_written", "Habit analysis packet written"),
+    )
 
 
 def _parse_clients(raw: str) -> tuple:
     parts = [p.strip().lower() for p in (raw or "").split(",") if p.strip()]
     if not parts:
-        raise ValueError(f"--clients 不能为空，可选: {', '.join(SUPPORTED_CLIENTS)}")
+        raise ValueError(
+            t(
+                "bin.prompts.clients_empty",
+                "--clients cannot be empty. Allowed: {clients}",
+                clients=", ".join(SUPPORTED_CLIENTS),
+            )
+        )
     for p in parts:
         if p not in SUPPORTED_CLIENTS:
-            raise ValueError(f"不支持的客户端 '{p}'，当前支持: {', '.join(SUPPORTED_CLIENTS)}")
+            raise ValueError(
+                t(
+                    "bin.prompts.unsupported_client",
+                    "Unsupported client '{client}'. Supported: {clients}",
+                    client=p,
+                    clients=", ".join(SUPPORTED_CLIENTS),
+                )
+            )
     return tuple(dict.fromkeys(parts))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description=f"guard-prompts v{VERSION} - 多端用户提问离线归集与习惯规则挖掘工具"
+        description=f"guard-prompts v{VERSION} - Offline user-prompt collector and habit-to-rule miner"
     )
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
-    sp_sync = sub.add_parser("sync", help="从本地 Antigravity 与 Codex 日志增量同步用户提问")
+    sp_sync = sub.add_parser("sync", help="Incrementally sync user prompts from local Antigravity and Codex logs")
     sp_sync.add_argument(
         "--clients",
         type=str,
         default=",".join(SUPPORTED_CLIENTS),
-        help=f"采集客户端列表，逗号分隔 (默认: {','.join(SUPPORTED_CLIENTS)})",
+        help=f"Comma-separated client list to collect from (default: {','.join(SUPPORTED_CLIENTS)})",
     )
     sp_sync.add_argument(
         "--retention-days",
         type=int,
         default=DEFAULT_RETENTION_DAYS,
-        help=f"本地保留天数，超期自动清理 (默认: {DEFAULT_RETENTION_DAYS} 天；0 表示不裁剪)",
+        help=f"Local retention period in days; older entries are pruned (default: {DEFAULT_RETENTION_DAYS}; 0 disables pruning)",
     )
     sp_sync.add_argument(
         "--max-chars",
         type=int,
         default=DEFAULT_MAX_PROMPT_CHARS,
-        help=f"单条提问最大保留字符数 (默认: {DEFAULT_MAX_PROMPT_CHARS})",
+        help=f"Maximum characters retained per prompt (default: {DEFAULT_MAX_PROMPT_CHARS})",
     )
-    sp_sync.add_argument("--no-redact", action="store_true", help="关闭高置信度密钥/密码脱敏")
-    sp_sync.add_argument("--full", action="store_true", help="忽略增量同步缓存，全量重新扫描")
-    sp_sync.add_argument("--json", action="store_true", help="以 JSON 格式输出同步结果")
+    sp_sync.add_argument("--no-redact", action="store_true", help="Disable high-confidence secret/password redaction")
+    sp_sync.add_argument("--full", action="store_true", help="Ignore incremental sync cache and rescan all files")
+    sp_sync.add_argument("--json", action="store_true", help="Output sync result as JSON")
 
-    sp_stats = sub.add_parser("stats", help="查看提问量、纠偏率趋势与高频重复聚簇")
-    sp_stats.add_argument("--since", type=str, default="30d", help="时间窗口过滤 (如 7d, 30d, all)")
-    sp_stats.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="按客户端过滤")
-    sp_stats.add_argument("--repo", type=str, default="", help="按仓库路径过滤")
-    sp_stats.add_argument("--json", action="store_true", help="以 JSON 格式输出统计结果")
+    sp_stats = sub.add_parser("stats", help="Show prompt volume, correction rate trend, and repeated clusters")
+    sp_stats.add_argument("--since", type=str, default="30d", help="Time window filter (e.g. 7d, 30d, all)")
+    sp_stats.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="Filter by client")
+    sp_stats.add_argument("--repo", type=str, default="", help="Filter by repository path")
+    sp_stats.add_argument("--json", action="store_true", help="Output statistics as JSON")
 
-    sp_packet = sub.add_parser("packet", help="导出供 AI 归纳候选规则的结构化分析包")
-    sp_packet.add_argument("--since", type=str, default="30d", help="时间窗口过滤 (如 7d, 30d, all)")
-    sp_packet.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="按客户端过滤")
-    sp_packet.add_argument("--repo", type=str, default="", help="按仓库路径过滤")
-    sp_packet.add_argument("--limit", type=int, default=60, help="最多包含的高价值提问明细条数 (默认: 60)")
-    sp_packet.add_argument("--out", type=str, default="", help="输出到指定 Markdown 文件")
-    sp_packet.add_argument("--sync", action="store_true", help="导出前先执行一次增量同步")
+    sp_packet = sub.add_parser("packet", help="Export a structured analysis packet for AI candidate rule extraction")
+    sp_packet.add_argument("--since", type=str, default="30d", help="Time window filter (e.g. 7d, 30d, all)")
+    sp_packet.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="Filter by client")
+    sp_packet.add_argument("--repo", type=str, default="", help="Filter by repository path")
+    sp_packet.add_argument("--limit", type=int, default=60, help="Maximum high-value prompt entries to include (default: 60)")
+    sp_packet.add_argument("--out", type=str, default="", help="Write output to the specified Markdown file")
+    sp_packet.add_argument("--sync", action="store_true", help="Run an incremental sync before exporting")
 
-    sp_list = sub.add_parser("list", help="检索已采集的用户提问记录")
-    sp_list.add_argument("--since", type=str, default="30d", help="时间窗口过滤 (如 7d, 30d, all)")
-    sp_list.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="按客户端过滤")
-    sp_list.add_argument("--repo", type=str, default="", help="按仓库路径过滤")
-    sp_list.add_argument("--corrections-only", action="store_true", help="仅显示疑似纠偏或强约束提问")
-    sp_list.add_argument("--include-noise", action="store_true", help="包含短确认类噪声消息 (如 ok / 继续)")
-    sp_list.add_argument("--q", type=str, default="", help="关键词搜索")
-    sp_list.add_argument("--limit", type=int, default=30, help="最多显示条数 (默认: 30)")
-    sp_list.add_argument("--json", action="store_true", help="以 JSON 格式输出")
+    sp_list = sub.add_parser("list", help="Search collected user prompt records")
+    sp_list.add_argument("--since", type=str, default="30d", help="Time window filter (e.g. 7d, 30d, all)")
+    sp_list.add_argument("--client", choices=["all", "antigravity", "codex"], default="all", help="Filter by client")
+    sp_list.add_argument("--repo", type=str, default="", help="Filter by repository path")
+    sp_list.add_argument("--corrections-only", action="store_true", help="Show only suspected corrections or opening constraints")
+    sp_list.add_argument("--include-noise", action="store_true", help="Include short acknowledgment messages (e.g. ok / continue)")
+    sp_list.add_argument("--q", type=str, default="", help="Keyword filter")
+    sp_list.add_argument("--limit", type=int, default=30, help="Maximum records to display (default: 30)")
+    sp_list.add_argument("--json", action="store_true", help="Output result as JSON")
 
-    sp_purge = sub.add_parser("purge", help="清理本地采集的用户提问索引")
+    sp_purge = sub.add_parser("purge", help="Purge locally collected user prompt index")
     purge_grp = sp_purge.add_mutually_exclusive_group(required=True)
-    purge_grp.add_argument("--older-than", type=int, metavar="DAYS", help="删除早于指定天数的记录")
-    purge_grp.add_argument("--all", action="store_true", help="清空全部已采集记录与同步状态")
-    sp_purge.add_argument("--yes", action="store_true", help="确认执行 --all 全量清空")
+    purge_grp.add_argument("--older-than", type=int, metavar="DAYS", help="Delete records older than the specified days")
+    purge_grp.add_argument("--all", action="store_true", help="Clear all collected records and sync state")
+    sp_purge.add_argument("--yes", action="store_true", help="Confirm full purge when using --all")
 
     args = parser.parse_args()
 
@@ -124,20 +142,28 @@ def main() -> None:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print(
-                f"✅ 同步完成 ({', '.join(res['clients'])}) | 扫描文件: {res['files_scanned']} (跳过未变更/超期: {res['files_skipped']})"
+                f"✅ {t('bin.prompts.sync_done', 'Sync complete ({clients}) | Scanned files: {scanned} (skipped unchanged/expired: {skipped})', clients=', '.join(res['clients']), scanned=res['files_scanned'], skipped=res['files_skipped'])}"
             )
             print(
-                f"   新增用户提问: {res['added']} 条 | 去重: {res['deduped']} 条 | 超期裁剪: {res['pruned']} 条 | 当前库存: {res['total']} 条"
+                f"   {t('bin.prompts.sync_counts', 'Added prompts: {added} | Deduplicated: {deduped} | Pruned expired: {pruned} | Total stored: {total}', added=res['added'], deduped=res['deduped'], pruned=res['pruned'], total=res['total'])}"
             )
-            print(f"   存储目录: {res['prompts_dir']}")
+            print(f"   {t('bin.prompts.storage_dir', 'Storage directory: {path}', path=res['prompts_dir'])}")
         sys.exit(0)
 
     if args.subcommand == "purge":
         if args.all and not args.yes:
-            print("Error: --all 会清空全部已采集用户提问，请补充 --yes 确认。", file=sys.stderr)
+            print(
+                t(
+                    "bin.prompts.purge_confirm_required",
+                    "Error: --all clears all collected user prompts. Pass --yes to confirm.",
+                ),
+                file=sys.stderr,
+            )
             sys.exit(2)
         res = purge_prompts(older_than_days=args.older_than, purge_all=args.all)
-        print(f"✅ 清理完成: 移除 {res['removed']} 条记录，剩余 {res['remaining']} 条。")
+        print(
+            f"✅ {t('bin.prompts.purge_done', 'Purge complete: removed {removed} record(s), {remaining} remaining.', removed=res['removed'], remaining=res['remaining'])}"
+        )
         sys.exit(0)
 
     # Validate --since for stats / packet / list
@@ -199,7 +225,14 @@ def main() -> None:
         if args.json:
             print(json.dumps({"total": len(filtered), "items": items}, indent=2, ensure_ascii=False))
         else:
-            print(f"共匹配 {len(filtered)} 条记录（展示最新 {len(items)} 条）:")
+            print(
+                t(
+                    "bin.prompts.list_summary",
+                    "Matched {total} record(s) (showing latest {shown}):",
+                    total=len(filtered),
+                    shown=len(items),
+                )
+            )
             for idx, item in enumerate(items, 1):
                 repo_name = os.path.basename(item.get("repo_path") or "") or "-"
                 tag = "[CORR]" if item.get("is_correction") else ("[OPEN]" if item.get("is_opening_constraint") else "[USER]")

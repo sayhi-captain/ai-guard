@@ -1,16 +1,54 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# agent-verify: 专为 AI Agent 设计的多语言分层、可插拔、受控本地验证脚本 (v3.2)
-# 优先级: 项目自定义 (.ai-guard/config.json -> verify / toolchain) > 自动探测默认适配器
-# 自动识别项目技术栈:
+# agent-verify: Pluggable, tiered local verification CLI for AI Agents (v3.2)
+# Priority: repo config (.ai-guard/config.json -> verify / toolchain) > auto-detected adapters
+# Supported stacks:
 #   - Java / Maven (pom.xml) & Gradle (build.gradle / build.gradle.kts):
-#       按项目声明或配置的目标 JDK 版本动态定位本地 JDK（不再写死 JDK 1.8）
-#   - Node / TypeScript (package.json): 自动适配 pnpm / yarn / bun / npm
-#   - Python (pyproject.toml / pytest.ini / setup.py / tests): 自动适配 uv / pytest / unittest / tests/run-tests.sh
-#   - Go (go.mod): 支持 go build / 变动包 go test / 全量 go test ./...
-#   - Rust (Cargo.toml): 支持 cargo check / cargo test
-# 验证通过后自动签发 .git/.ai_guard_verified 凭证供 pre-push 门禁核验
+#       Dynamically locates local JDK matching declared/configured project JDK
+#   - Node / TypeScript (package.json): auto-selects pnpm / yarn / bun / npm
+#   - Python (pyproject.toml / pytest.ini / setup.py / tests): uv / pytest / unittest / tests/run-tests.sh
+#   - Go (go.mod): go build / changed-package go test / full go test ./...
+#   - Rust (Cargo.toml): cargo check / cargo test
+# Signs `.git/.ai_guard_verified` receipt upon success for pre-push verification gates.
 # ==============================================================================
+
+_AI_GUARD_IS_ZH_CACHE=""
+_ai_guard_is_zh() {
+    if [ -n "$_AI_GUARD_IS_ZH_CACHE" ]; then
+        [ "$_AI_GUARD_IS_ZH_CACHE" = "1" ]
+        return
+    fi
+    local lang="" v=""
+    if [ -n "${AI_GUARD_LANG:-}" ]; then
+        case "$AI_GUARD_LANG" in
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            [eE][nN]*) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    fi
+    for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+        case "$v" in
+            ""|C|POSIX|C.UTF-8|C.utf8|C.utf-8|POSIX.UTF-8|POSIX.utf8|POSIX.utf-8) continue ;;
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            *) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    done
+    if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+        lang="$(defaults read -g AppleLanguages 2>/dev/null | head -n 3)"
+        case "$lang" in
+            *\"[zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+        esac
+    fi
+    _AI_GUARD_IS_ZH_CACHE="0"
+    return 1
+}
+
+_ai_guard_msg() {
+    if _ai_guard_is_zh; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
 
 ALLOW_JDK_MISMATCH=0
 ALLOW_TEST_REDUCTION=0
@@ -36,7 +74,9 @@ while [ $# -gt 0 ]; do
             ;;
         --tests)
             if [ $# -lt 2 ] || [ -z "$2" ]; then
-                echo "❌ [agent-verify 参数错误] --tests 需要提供测试类名或路径（逗号分隔）。" >&2
+                _ai_guard_msg \
+                    "❌ [agent-verify] --tests requires comma-separated test class names or paths." \
+                    "❌ [agent-verify 参数错误] --tests 需要提供测试类名或路径（逗号分隔）。" >&2
                 exit 2
             fi
             if [ -n "$EXPLICIT_TESTS" ]; then
@@ -52,7 +92,9 @@ while [ $# -gt 0 ]; do
         --tests=*)
             _tval="${1#--tests=}"
             if [ -z "$_tval" ]; then
-                echo "❌ [agent-verify 参数错误] --tests 需要提供测试类名或路径（逗号分隔）。" >&2
+                _ai_guard_msg \
+                    "❌ [agent-verify] --tests requires comma-separated test class names or paths." \
+                    "❌ [agent-verify 参数错误] --tests 需要提供测试类名或路径（逗号分隔）。" >&2
                 exit 2
             fi
             if [ -n "$EXPLICIT_TESTS" ]; then
@@ -76,36 +118,40 @@ while [ $# -gt 0 ]; do
             ;;
         --since)
             if [ $# -lt 2 ]; then
-                echo "❌ [agent-verify 参数错误] --since 需要提供基准分支或提交引用。" >&2
+                _ai_guard_msg \
+                    "❌ [agent-verify] --since requires a base branch or commit ref." \
+                    "❌ [agent-verify 参数错误] --since 需要提供基准分支或提交引用。" >&2
                 exit 2
             fi
             SINCE_REF="$2"
             shift 2
             ;;
         --help|-h)
-            echo "用法: agent-verify [--allow-jdk-mismatch | --allow-modern-jdk] [--allow-test-reduction] [--since <ref>] [--tests <ClassA,ClassB>] [--changed-tests | --run-tests | --full-verify]"
-            echo "  --allow-jdk-mismatch    允许使用与项目声明版本不一致的本地 JDK 执行验证 (兼容 --allow-modern-jdk)"
-            echo "  --allow-modern-jdk      --allow-jdk-mismatch 的向后兼容别名"
-            echo "  --allow-test-reduction  开发者确认合理测试重构后放行测试数量/断言减少检查"
-            echo "  --since <ref>           对比指定 Git 基准 (如 origin/main) 计算变动文件"
-            echo "  --tests <spec>          显式指定定向单测类名/文件（逗号分隔，自动签发 ran_tests=true 凭证）"
-            echo "  --changed-tests         仅运行与 Git 变动文件匹配的单元测试 (支持大类 diff 符号收敛与框架分批)"
-            echo "  --run-tests             执行变动模块/项目单元测试"
-            echo "  --full-verify           执行全量回归验证 (发版前使用)"
+            echo "Usage: agent-verify [--allow-jdk-mismatch | --allow-modern-jdk] [--allow-test-reduction] [--since <ref>] [--tests <ClassA,ClassB>] [--changed-tests | --run-tests | --full-verify]"
+            echo "  --allow-jdk-mismatch    Allow local JDK differing from project target JDK (alias: --allow-modern-jdk)"
+            echo "  --allow-modern-jdk      Backward-compatible alias for --allow-jdk-mismatch"
+            echo "  --allow-test-reduction  Allow reduced test/assertion counts after developer confirmation"
+            echo "  --since <ref>           Compute changed files against a Git base ref (e.g. origin/main)"
+            echo "  --tests <spec>          Explicitly run targeted test classes/files (comma-separated, signs ran_tests=true)"
+            echo "  --changed-tests         Run only unit tests matching Git changed files (with diff-symbol narrowing & framework batching)"
+            echo "  --run-tests             Run module/project unit tests"
+            echo "  --full-verify           Run full regression suite (for pre-release verification)"
             echo ""
-            echo "项目定制 (.ai-guard/config.json):"
-            echo "  toolchain.java.version  显式锁定项目目标 JDK 版本 (如 \"1.8\", \"17\", \"21\")"
-            echo "  verify.{compile,changed_tests,run_tests,full}  覆写各模式验证命令，解耦具体构建工具"
+            echo "Project overrides (.ai-guard/config.json):"
+            echo "  toolchain.java.version  Pin project target JDK version (e.g. \"1.8\", \"17\", \"21\")"
+            echo "  verify.{compile,changed_tests,run_tests,full}  Override verification commands per mode"
             exit 0
             ;;
         *)
-            echo "⚠️  [agent-verify] 忽略未知参数: $1" >&2
+            _ai_guard_msg \
+                "⚠️  [agent-verify] Ignoring unknown option: $1" \
+                "⚠️  [agent-verify] 忽略未知参数: $1" >&2
             shift
             ;;
     esac
 done
 
-# 1. 统一解析项目技术栈与 .ai-guard/config.json 自定义配置 (单一事实源)
+# 1. Resolve project stack and .ai-guard/config.json overrides (single source of truth)
 META_LINES=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
 import os, sys
 from guard_lib.core.config import load_repo_config
@@ -203,11 +249,13 @@ CUSTOM_VERIFY_COMPILE_TPL=$(printf '%s\n' "$META_LINES" | sed -n '10p')
 [ -z "$DETECTED_STACK" ] && DETECTED_STACK="unknown"
 
 if [ "$DETECTED_STACK" = "unknown" ] && [ -z "$CUSTOM_VERIFY_TPL" ]; then
-    echo "==> [agent-verify] 当前目录未识别到受支持的构建配置 (pom.xml / build.gradle / package.json / pyproject.toml / go.mod / Cargo.toml 或 .ai-guard/config.json verify)，跳过自动验证。"
+    _ai_guard_msg \
+        "==> [agent-verify] No supported build config detected (pom.xml / build.gradle / package.json / pyproject.toml / go.mod / Cargo.toml or .ai-guard/config.json verify); skipping." \
+        "==> [agent-verify] 当前目录未识别到受支持的构建配置 (pom.xml / build.gradle / package.json / pyproject.toml / go.mod / Cargo.toml 或 .ai-guard/config.json verify)，跳过自动验证。"
     exit 0
 fi
 
-# 2. 收集 Git 变动文件 (兼容 macOS Bash 3.2)
+# 2. Collect Git changed files (compatible with macOS Bash 3.2)
 if [ -n "$SINCE_REF" ]; then
     CHANGED_FILES=$( (git diff --name-only "${SINCE_REF}...HEAD" 2>/dev/null; git diff --name-only HEAD 2>/dev/null; git diff --name-only --cached 2>/dev/null; git ls-files --others --exclude-standard 2>/dev/null) | sort -u )
 else
@@ -328,25 +376,49 @@ _setup_java_toolchain() {
             fi
         fi
 
-        echo "==> [agent-verify] 检测到 Java 项目 (期望 JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}, 来源: ${TARGET_JAVA_SOURCE})，当前使用的 JDK 版本:"
-        echo "${cur_ver:-未检测到 java 命令}"
+        _ai_guard_msg \
+            "==> [agent-verify] Java project detected (target JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}, source: ${TARGET_JAVA_SOURCE}); active JDK:" \
+            "==> [agent-verify] 检测到 Java 项目 (期望 JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}, 来源: ${TARGET_JAVA_SOURCE})，当前使用的 JDK 版本:"
+        if [ -n "$cur_ver" ]; then
+            echo "$cur_ver"
+        else
+            _ai_guard_msg "java command not found" "未检测到 java 命令"
+        fi
 
         if [ "$cur_major" != "$TARGET_JAVA_MAJOR" ]; then
             if [ "$ALLOW_JDK_MISMATCH" -eq 1 ] || [ "$TARGET_JAVA_STRICT" = "0" ]; then
-                echo "⚠️  [警告] 当前 JDK 主版本 [${cur_major:-unknown}] 与项目期望版本 [JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}] 不一致，已按策略放行。"
+                _ai_guard_msg \
+                    "⚠️  [WARN] Active JDK major [${cur_major:-unknown}] differs from project target [JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}]; allowed by policy." \
+                    "⚠️  [警告] 当前 JDK 主版本 [${cur_major:-unknown}] 与项目期望版本 [JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR}] 不一致，已按策略放行。"
             else
-                echo "❌ [agent-verify 失败] 当前检测到的 JDK 版本为 [${cur_ver:-未检测到}] (major=${cur_major:-unknown})，与项目要求的 JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR} (来源: ${TARGET_JAVA_SOURCE}) 不一致！" >&2
-                echo "    处置方案:" >&2
-                echo "    1. 安装 JDK ${TARGET_JAVA_MAJOR} 并设置 JAVA_HOME 或 JAVA${TARGET_JAVA_MAJOR}_HOME 环境变量；" >&2
-                echo "    2. 若项目实际目标版本不同，请在 .ai-guard/config.json 中配置 toolchain.java.version；" >&2
-                echo "    3. 如确需临时放行，请执行: agent-verify --allow-jdk-mismatch" >&2
+                _ai_guard_msg \
+                    "❌ [agent-verify failed] Detected JDK [${cur_ver:-not found}] (major=${cur_major:-unknown}) does not match required JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR} (source: ${TARGET_JAVA_SOURCE})!" \
+                    "❌ [agent-verify 失败] 当前检测到的 JDK 版本为 [${cur_ver:-未检测到}] (major=${cur_major:-unknown})，与项目要求的 JDK ${TARGET_JAVA_VERSION:-$TARGET_JAVA_MAJOR} (来源: ${TARGET_JAVA_SOURCE}) 不一致！" >&2
+                _ai_guard_msg "    Remediation:" "    处置方案:" >&2
+                _ai_guard_msg \
+                    "    1. Install JDK ${TARGET_JAVA_MAJOR} and set JAVA_HOME or JAVA${TARGET_JAVA_MAJOR}_HOME;" \
+                    "    1. 安装 JDK ${TARGET_JAVA_MAJOR} 并设置 JAVA_HOME 或 JAVA${TARGET_JAVA_MAJOR}_HOME 环境变量；" >&2
+                _ai_guard_msg \
+                    "    2. If the target version differs, configure toolchain.java.version in .ai-guard/config.json;" \
+                    "    2. 若项目实际目标版本不同，请在 .ai-guard/config.json 中配置 toolchain.java.version；" >&2
+                _ai_guard_msg \
+                    "    3. To bypass temporarily, run: agent-verify --allow-jdk-mismatch" \
+                    "    3. 如确需临时放行，请执行: agent-verify --allow-jdk-mismatch" >&2
                 exit 1
             fi
         fi
     else
-        echo "==> [agent-verify] 检测到 Java 项目 (未在构建文件或配置中声明明确 JDK 版本)，沿用当前环境 JDK:"
-        echo "${cur_ver:-未检测到 java 命令}"
-        echo "    提示: 如需锁定项目 JDK 版本，可在 .ai-guard/config.json 中添加 \"toolchain\": {\"java\": {\"version\": \"1.8\"}}"
+        _ai_guard_msg \
+            "==> [agent-verify] Java project detected (no explicit JDK version declared); using current JDK:" \
+            "==> [agent-verify] 检测到 Java 项目 (未在构建文件或配置中声明明确 JDK 版本)，沿用当前环境 JDK:"
+        if [ -n "$cur_ver" ]; then
+            echo "$cur_ver"
+        else
+            _ai_guard_msg "java command not found" "未检测到 java 命令"
+        fi
+        _ai_guard_msg \
+            "    Tip: pin JDK version in .ai-guard/config.json with \"toolchain\": {\"java\": {\"version\": \"1.8\"}}" \
+            "    提示: 如需锁定项目 JDK 版本，可在 .ai-guard/config.json 中添加 \"toolchain\": {\"java\": {\"version\": \"1.8\"}}"
     fi
 }
 
@@ -511,7 +583,9 @@ print(",".join(data.get("implicated_symbols") or []))
 
     if [ "$eligible" != "1" ]; then
         if [ "$reason" = "diff_symbol_breakage" ] && [ -n "$implicated_csv" ]; then
-            echo "    [agent-verify] ℹ️  未触发定向编译兜底：编译错误引用了本次改动移除/变更的符号 [$implicated_csv]，请先修复调用方。" >&2
+            _ai_guard_msg \
+                "    [agent-verify] ℹ️  Targeted compile fallback skipped: compile error references modified/removed symbols [$implicated_csv]; fix callers first." \
+                "    [agent-verify] ℹ️  未触发定向编译兜底：编译错误引用了本次改动移除/变更的符号 [$implicated_csv]，请先修复调用方。" >&2
         fi
         return 1
     fi
@@ -520,7 +594,9 @@ print(",".join(data.get("implicated_symbols") or []))
         return 1
     fi
 
-    echo "⚠️  [agent-verify] 检测到无关基线破损测试文件阻塞 Maven testCompile，自动启用定向测试编译兜底:" >&2
+    _ai_guard_msg \
+        "⚠️  [agent-verify] Unrelated baseline broken test file(s) blocked Maven testCompile; enabling targeted test-compile fallback:" \
+        "⚠️  [agent-verify] 检测到无关基线破损测试文件阻塞 Maven testCompile，自动启用定向测试编译兜底:" >&2
     IFS=, read -r -a _BROKEN_ARR <<< "$broken_csv"
     for _bf in "${_BROKEN_ARR[@]}"; do
         [ -n "$_bf" ] && echo "    - $_bf" >&2
@@ -528,7 +604,9 @@ print(",".join(data.get("implicated_symbols") or []))
 
     local _fbrc=0
     if [ "$fallback_kind" = "run-tests" ]; then
-        echo "==> [agent-verify] 兜底步骤 1/3: 编译主代码并导出测试类路径..."
+        _ai_guard_msg \
+            "==> [agent-verify] Fallback step 1/3: compile main sources and export test classpath..." \
+            "==> [agent-verify] 兜底步骤 1/3: 编译主代码并导出测试类路径..."
         if [ -n "$module_list" ]; then
             mvn process-test-resources dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/.ai_guard_test_cp -pl "$module_list" -am -q
         else
@@ -537,13 +615,17 @@ print(",".join(data.get("implicated_symbols") or []))
         _fbrc=$?
         [ $_fbrc -ne 0 ] && return $_fbrc
 
-        echo "==> [agent-verify] 兜底步骤 2/3: 仅编译本次目标测试类 [$TEST_CLASSES_CSV]..."
+        _ai_guard_msg \
+            "==> [agent-verify] Fallback step 2/3: compile only targeted test classes [$TEST_CLASSES_CSV]..." \
+            "==> [agent-verify] 兜底步骤 2/3: 仅编译本次目标测试类 [$TEST_CLASSES_CSV]..."
         PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -m guard_lib.core.maven_fallback \
             compile-tests --repo "." --modules "$module_list" --test-files "$TEST_FILES_CSV"
         _fbrc=$?
         [ $_fbrc -ne 0 ] && return $_fbrc
 
-        echo "==> [agent-verify] 兜底步骤 3/3: 跳过全量 testCompile，直接执行目标单测..."
+        _ai_guard_msg \
+            "==> [agent-verify] Fallback step 3/3: skip full testCompile and run targeted unit tests..." \
+            "==> [agent-verify] 兜底步骤 3/3: 跳过全量 testCompile，直接执行目标单测..."
         if [ "$MIXED_FRAMEWORKS" = "1" ] && [ -n "$TEST_BATCHES_SPEC" ]; then
             IFS='|' read -r -a _FB_BATCH_ARR <<< "$TEST_BATCHES_SPEC"
             for _fbentry in "${_FB_BATCH_ARR[@]}"; do
@@ -551,10 +633,14 @@ print(",".join(data.get("implicated_symbols") or []))
                 _fbcls="${_fbentry#*:}"
                 [ -z "$_fbcls" ] && continue
                 if [ -n "$module_list" ]; then
-                    echo "==> [agent-verify] 定向兜底单测 (${_fbfw}): 模块 [$module_list], 关联测试 [$_fbcls]..."
+                    _ai_guard_msg \
+                        "==> [agent-verify] Targeted fallback tests (${_fbfw}): modules [$module_list], tests [$_fbcls]..." \
+                        "==> [agent-verify] 定向兜底单测 (${_fbfw}): 模块 [$module_list], 关联测试 [$_fbcls]..."
                     mvn process-test-resources surefire:test -pl "$module_list" -am -Dtest="$_fbcls" -DfailIfNoTests=false -q
                 else
-                    echo "==> [agent-verify] 定向兜底单测 (${_fbfw}): 关联测试 [$_fbcls]..."
+                    _ai_guard_msg \
+                        "==> [agent-verify] Targeted fallback tests (${_fbfw}): tests [$_fbcls]..." \
+                        "==> [agent-verify] 定向兜底单测 (${_fbfw}): 关联测试 [$_fbcls]..."
                     mvn process-test-resources surefire:test -Dtest="$_fbcls" -DfailIfNoTests=false -q
                 fi
                 _fbrc=$?
@@ -562,10 +648,14 @@ print(",".join(data.get("implicated_symbols") or []))
             done
         else
             if [ -n "$module_list" ]; then
-                echo "==> [agent-verify] 定向兜底单测: 模块 [$module_list], 关联测试 [$TEST_CLASSES_CSV]..."
+                _ai_guard_msg \
+                    "==> [agent-verify] Targeted fallback tests: modules [$module_list], tests [$TEST_CLASSES_CSV]..." \
+                    "==> [agent-verify] 定向兜底单测: 模块 [$module_list], 关联测试 [$TEST_CLASSES_CSV]..."
                 mvn process-test-resources surefire:test -pl "$module_list" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
             else
-                echo "==> [agent-verify] 定向兜底单测: 关联测试 [$TEST_CLASSES_CSV]..."
+                _ai_guard_msg \
+                    "==> [agent-verify] Targeted fallback tests: tests [$TEST_CLASSES_CSV]..." \
+                    "==> [agent-verify] 定向兜底单测: 关联测试 [$TEST_CLASSES_CSV]..."
                 mvn process-test-resources surefire:test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
             fi
             _fbrc=$?
@@ -584,7 +674,9 @@ print(",".join(sorted(set(out))))
 ' <<< "$CHANGED_FILES" 2>/dev/null)
 
         if [ -n "$changed_test_java_csv" ]; then
-            echo "==> [agent-verify] 兜底编译: 编译主代码并定向编译本次改动的测试辅助类..."
+            _ai_guard_msg \
+                "==> [agent-verify] Fallback compile: compile main sources and targeted changed test helpers..." \
+                "==> [agent-verify] 兜底编译: 编译主代码并定向编译本次改动的测试辅助类..."
             if [ -n "$module_list" ]; then
                 mvn process-test-resources dependency:build-classpath -DincludeScope=test -Dmdep.outputFile=target/.ai_guard_test_cp -pl "$module_list" -am -q
             else
@@ -598,7 +690,9 @@ print(",".join(sorted(set(out))))
             _fbrc=$?
             [ $_fbrc -ne 0 ] && return $_fbrc
         else
-            echo "==> [agent-verify] 兜底编译: 跳过无关破损测试，校验主代码编译 (mvn compile)..."
+            _ai_guard_msg \
+                "==> [agent-verify] Fallback compile: skip unrelated broken tests and verify main compile (mvn compile)..." \
+                "==> [agent-verify] 兜底编译: 跳过无关破损测试，校验主代码编译 (mvn compile)..."
             if [ -n "$module_list" ]; then
                 mvn compile -pl "$module_list" -am -q
             else
@@ -614,7 +708,7 @@ print(",".join(sorted(set(out))))
     return 0
 }
 
-# 3. 优先执行项目自定义验证命令 (.ai-guard/config.json -> verify)
+# 3. Prefer project custom verification command (.ai-guard/config.json -> verify)
 if [ -n "$CUSTOM_VERIFY_TPL" ]; then
     VERIFY_SOURCE="config"
     if [ "$DETECTED_STACK" = "maven" ] || [ "$DETECTED_STACK" = "gradle" ] || [ -n "$TARGET_JAVA_MAJOR" ]; then
@@ -689,17 +783,21 @@ print(selected_key)
     EFFECTIVE_KEY=$(printf '%s\n' "$RENDER_RESULT" | sed -n '3p')
 
     if [ "$RENDERED_CMD" = "SKIP" ] || [ -z "$RENDERED_CMD" ]; then
-        echo "==> [agent-verify] 自定义验证命令 (.ai-guard/config.json verify.${EFFECTIVE_KEY}) 未匹配到目标变动文件/测试，跳过执行。"
+        _ai_guard_msg \
+            "==> [agent-verify] Custom verify command (.ai-guard/config.json verify.${EFFECTIVE_KEY}) matched no changed files/tests; skipping." \
+            "==> [agent-verify] 自定义验证命令 (.ai-guard/config.json verify.${EFFECTIVE_KEY}) 未匹配到目标变动文件/测试，跳过执行。"
         VERIFY_STATUS=0
         RAN_TESTS=0
     else
         [ "$CUSTOM_RAN_TESTS" = "1" ] && RAN_TESTS=1
-        echo "==> [agent-verify] 执行项目自定义验证 (.ai-guard/config.json verify.${EFFECTIVE_KEY}): $RENDERED_CMD"
+        _ai_guard_msg \
+            "==> [agent-verify] Running custom project verify (.ai-guard/config.json verify.${EFFECTIVE_KEY}): $RENDERED_CMD" \
+            "==> [agent-verify] 执行项目自定义验证 (.ai-guard/config.json verify.${EFFECTIVE_KEY}): $RENDERED_CMD"
         bash -c "$RENDERED_CMD"
         VERIFY_STATUS=$?
     fi
 
-# 4. 内置多语言自动探测适配器
+# 4. Built-in multi-language auto-detected adapters
 elif [ "$DETECTED_STACK" = "maven" ]; then
     _setup_java_toolchain
     _collect_java_modules_and_tests "pom.xml"
@@ -714,7 +812,9 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
         if [ -n "$TEST_CLASSES_CSV" ]; then
             RAN_TESTS=1
             if [ "$MIXED_FRAMEWORKS" = "1" ] && [ -n "$TEST_BATCHES_SPEC" ]; then
-                echo "⚠️  [agent-verify] 检测到 TestNG 与 JUnit 测试类混排，为避免 Maven Surefire 静默跳过 JUnit 用例，按框架分批执行..."
+                _ai_guard_msg \
+                    "⚠️  [agent-verify] Mixed TestNG and JUnit test classes detected; running in separate batches so Maven Surefire does not silently skip JUnit tests..." \
+                    "⚠️  [agent-verify] 检测到 TestNG 与 JUnit 测试类混排，为避免 Maven Surefire 静默跳过 JUnit 用例，按框架分批执行..."
                 VERIFY_STATUS=0
                 IFS='|' read -r -a _BATCH_ARR <<< "$TEST_BATCHES_SPEC"
                 for _bentry in "${_BATCH_ARR[@]}"; do
@@ -722,10 +822,14 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
                     _bcls="${_bentry#*:}"
                     [ -z "$_bcls" ] && continue
                     if [ -n "$MODULE_LIST" ]; then
-                        echo "==> [agent-verify] 分层单测 (${_bfw}): 模块 [$MODULE_LIST], 关联测试 [$_bcls]..."
+                        _ai_guard_msg \
+                            "==> [agent-verify] Scoped unit tests (${_bfw}): modules [$MODULE_LIST], tests [$_bcls]..." \
+                            "==> [agent-verify] 分层单测 (${_bfw}): 模块 [$MODULE_LIST], 关联测试 [$_bcls]..."
                         _run_mvn_capture "$MVN_LOG_FILE" test -pl "$MODULE_LIST" -am -Dtest="$_bcls" -DfailIfNoTests=false -q
                     else
-                        echo "==> [agent-verify] 分层单测 (${_bfw}): 关联测试 [$_bcls]..."
+                        _ai_guard_msg \
+                            "==> [agent-verify] Scoped unit tests (${_bfw}): tests [$_bcls]..." \
+                            "==> [agent-verify] 分层单测 (${_bfw}): 关联测试 [$_bcls]..."
                         _run_mvn_capture "$MVN_LOG_FILE" test -Dtest="$_bcls" -DfailIfNoTests=false -q
                     fi
                     _brc=$?
@@ -736,11 +840,15 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
                 done
             else
                 if [ -n "$MODULE_LIST" ]; then
-                    echo "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
+                    _ai_guard_msg \
+                        "==> [agent-verify] Scoped unit tests: modules [$MODULE_LIST], tests [$TEST_CLASSES_CSV]..." \
+                        "==> [agent-verify] 分层单测: 模块 [$MODULE_LIST], 关联测试 [$TEST_CLASSES_CSV]..."
                     _run_mvn_capture "$MVN_LOG_FILE" test -pl "$MODULE_LIST" -am -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
                     VERIFY_STATUS=$?
                 else
-                    echo "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
+                    _ai_guard_msg \
+                        "==> [agent-verify] Scoped unit tests: tests [$TEST_CLASSES_CSV]..." \
+                        "==> [agent-verify] 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
                     _run_mvn_capture "$MVN_LOG_FILE" test -Dtest="$TEST_CLASSES_CSV" -DfailIfNoTests=false -q
                     VERIFY_STATUS=$?
                 fi
@@ -751,7 +859,9 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
                 fi
             fi
         else
-            echo "==> [agent-verify] 未匹配到与改动类直接关联的 *Test.java，回退执行增量 test-compile..."
+            _ai_guard_msg \
+                "==> [agent-verify] No matching *Test.java found for changed classes; falling back to incremental test-compile..." \
+                "==> [agent-verify] 未匹配到与改动类直接关联的 *Test.java，回退执行增量 test-compile..."
             if [ -n "$MODULE_LIST" ]; then
                 _run_mvn_capture "$MVN_LOG_FILE" test-compile -pl "$MODULE_LIST" -am -q
                 VERIFY_STATUS=$?
@@ -769,11 +879,15 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
         RAN_TESTS=1
         if [ ${#VALID_MODULES[@]} -gt 0 ] && [ "$FULL_REPO_VERIFY" -ne 1 ]; then
             MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-            echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行模块单元测试..."
+            _ai_guard_msg \
+                "==> [agent-verify] Changed modules [$MODULE_LIST] detected; running module unit tests..." \
+                "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行模块单元测试..."
             mvn test -pl "$MODULE_LIST" -am -q
             VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] 执行全量单元测试 (mvn test -q)..."
+            _ai_guard_msg \
+                "==> [agent-verify] Running full unit test suite (mvn test -q)..." \
+                "==> [agent-verify] 执行全量单元测试 (mvn test -q)..."
             mvn test -q
             VERIFY_STATUS=$?
         fi
@@ -781,11 +895,15 @@ elif [ "$DETECTED_STACK" = "maven" ]; then
         MODULE_LIST=""
         if [ ${#VALID_MODULES[@]} -gt 0 ]; then
             MODULE_LIST=$(IFS=, ; echo "${VALID_MODULES[*]}")
-            echo "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行多模块增量测试编译检查..."
+            _ai_guard_msg \
+                "==> [agent-verify] Changed modules [$MODULE_LIST] detected; running incremental test-compile..." \
+                "==> [agent-verify] 检测到变动模块: [$MODULE_LIST]，执行多模块增量测试编译检查..."
             _run_mvn_capture "$MVN_LOG_FILE" test-compile -pl "$MODULE_LIST" -am -q
             VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] 执行全局快速测试编译检查 (静默模式)..."
+            _ai_guard_msg \
+                "==> [agent-verify] Running fast global test-compile check (quiet)..." \
+                "==> [agent-verify] 执行全局快速测试编译检查 (静默模式)..."
             _run_mvn_capture "$MVN_LOG_FILE" test-compile -q
             VERIFY_STATUS=$?
         fi
@@ -815,32 +933,44 @@ elif [ "$DETECTED_STACK" = "gradle" ]; then
             for gcls in "${G_CLS_ARR[@]}"; do
                 [ -n "$gcls" ] && GRADLE_TEST_ARGS+=(--tests "*${gcls}")
             done
-            echo "==> [agent-verify] Gradle 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
+            _ai_guard_msg \
+                "==> [agent-verify] Gradle scoped unit tests: [$TEST_CLASSES_CSV]..." \
+                "==> [agent-verify] Gradle 分层单测: 关联测试 [$TEST_CLASSES_CSV]..."
             "$GRADLE_BIN" test "${GRADLE_TEST_ARGS[@]}" --quiet
             VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] 未匹配到关联 *Test.java，回退执行 Gradle testClasses..."
+            _ai_guard_msg \
+                "==> [agent-verify] No matching *Test.java found; falling back to Gradle testClasses..." \
+                "==> [agent-verify] 未匹配到关联 *Test.java，回退执行 Gradle testClasses..."
             "$GRADLE_BIN" testClasses --quiet
             VERIFY_STATUS=$?
         fi
     elif [ "$VERIFY_MODE" = "full" ]; then
         RAN_TESTS=1
-        echo "==> [agent-verify] 执行 Gradle 全量单测 ($GRADLE_BIN test)..."
+        _ai_guard_msg \
+            "==> [agent-verify] Running full Gradle unit tests ($GRADLE_BIN test)..." \
+            "==> [agent-verify] 执行 Gradle 全量单测 ($GRADLE_BIN test)..."
         "$GRADLE_BIN" test --quiet
         VERIFY_STATUS=$?
     else
-        echo "==> [agent-verify] 执行 Gradle 测试编译检查 ($GRADLE_BIN testClasses)..."
+        _ai_guard_msg \
+            "==> [agent-verify] Running Gradle test-compile check ($GRADLE_BIN testClasses)..." \
+            "==> [agent-verify] 执行 Gradle 测试编译检查 ($GRADLE_BIN testClasses)..."
         "$GRADLE_BIN" testClasses --quiet
         VERIFY_STATUS=$?
     fi
 
 elif [ "$DETECTED_STACK" = "python" ]; then
-    echo "==> [agent-verify] 检测到 Python 项目 (mode=$VERIFY_MODE)..."
+    _ai_guard_msg \
+        "==> [agent-verify] Python project detected (mode=$VERIFY_MODE)..." \
+        "==> [agent-verify] 检测到 Python 项目 (mode=$VERIFY_MODE)..."
     _collect_python_tests
 
     if [ "$VERIFY_MODE" = "compile" ]; then
-        echo "==> [agent-verify] Python 语法快速检查 (py_compile)..."
-        python3 -c '
+        _ai_guard_msg \
+            "==> [agent-verify] Running Python syntax check (py_compile)..." \
+            "==> [agent-verify] Python 语法快速检查 (py_compile)..."
+        PY_COMPILED_COUNT=$(python3 -c '
 import os, py_compile, sys
 targets = [ln.strip() for ln in sys.stdin if ln.strip().endswith(".py") and os.path.isfile(ln.strip())]
 if not targets:
@@ -851,12 +981,19 @@ if not targets:
                 targets.append(os.path.join(dp, fn))
 for t in targets:
     py_compile.compile(t, doraise=True)
-print(f"    已编译校验 {len(targets)} 个 Python 文件")
-' <<< "$CHANGED_FILES"
+print(len(targets))
+' <<< "$CHANGED_FILES")
         VERIFY_STATUS=$?
+        if [ $VERIFY_STATUS -eq 0 ]; then
+            _ai_guard_msg \
+                "    Syntax-checked ${PY_COMPILED_COUNT:-0} Python file(s)" \
+                "    已编译校验 ${PY_COMPILED_COUNT:-0} 个 Python 文件"
+        fi
     elif [ "$VERIFY_MODE" = "changed-tests" ] && [ -n "$PY_TEST_FILES" ]; then
         RAN_TESTS=1
-        echo "==> [agent-verify] Python 分层单测: [$PY_TEST_FILES]..."
+        _ai_guard_msg \
+            "==> [agent-verify] Python scoped unit tests: [$PY_TEST_FILES]..." \
+            "==> [agent-verify] Python 分层单测: [$PY_TEST_FILES]..."
         IFS=, read -r -a PY_ARR <<< "$PY_TEST_FILES"
         if [ "$CONFIG_PY_RUNNER" = "uv" ] && command -v uv >/dev/null 2>&1; then
             uv run pytest -q "${PY_ARR[@]}"
@@ -871,27 +1008,31 @@ print(f"    已编译校验 {len(targets)} 个 Python 文件")
     else
         RAN_TESTS=1
         if [ "$FULL_REPO_VERIFY" -eq 1 ] && [ -x "./tests/run-tests.sh" ]; then
-            echo "==> [agent-verify] 执行项目全量测试脚本 (./tests/run-tests.sh)..."
+            _ai_guard_msg \
+                "==> [agent-verify] Running full test suite (./tests/run-tests.sh)..." \
+                "==> [agent-verify] 执行项目全量测试脚本 (./tests/run-tests.sh)..."
             ./tests/run-tests.sh
             VERIFY_STATUS=$?
         elif [ "$CONFIG_PY_RUNNER" = "uv" ] && command -v uv >/dev/null 2>&1; then
-            echo "==> [agent-verify] 执行 uv run pytest..."
+            _ai_guard_msg "==> [agent-verify] Running uv run pytest..." "==> [agent-verify] 执行 uv run pytest..."
             uv run pytest -q
             VERIFY_STATUS=$?
         elif [ "$CONFIG_PY_RUNNER" != "unittest" ] && command -v pytest >/dev/null 2>&1; then
-            echo "==> [agent-verify] 执行 pytest..."
+            _ai_guard_msg "==> [agent-verify] Running pytest..." "==> [agent-verify] 执行 pytest..."
             pytest -q
             VERIFY_STATUS=$?
         elif [ -d "tests/unit" ]; then
-            echo "==> [agent-verify] 执行 python3 -m unittest discover -s tests/unit..."
+            _ai_guard_msg "==> [agent-verify] Running python3 -m unittest discover -s tests/unit..." "==> [agent-verify] 执行 python3 -m unittest discover -s tests/unit..."
             python3 -m unittest discover -s tests/unit -p "test_*.py"
             VERIFY_STATUS=$?
         elif [ -d "tests" ]; then
-            echo "==> [agent-verify] 执行 python3 -m unittest discover -s tests..."
+            _ai_guard_msg "==> [agent-verify] Running python3 -m unittest discover -s tests..." "==> [agent-verify] 执行 python3 -m unittest discover -s tests..."
             python3 -m unittest discover -s tests -p "test_*.py"
             VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] 未发现 Python 测试目录，执行语法检查..."
+            _ai_guard_msg \
+                "==> [agent-verify] No Python test directory found; running syntax check..." \
+                "==> [agent-verify] 未发现 Python 测试目录，执行语法检查..."
             python3 -m compileall -q .
             VERIFY_STATUS=$?
         fi
@@ -909,7 +1050,9 @@ elif [ "$DETECTED_STACK" = "node" ]; then
             NODE_PM="bun"
         fi
     fi
-    echo "==> [agent-verify] 检测到 Node/TypeScript 项目 ($NODE_PM, mode=$VERIFY_MODE)..."
+    _ai_guard_msg \
+        "==> [agent-verify] Node/TypeScript project detected ($NODE_PM, mode=$VERIFY_MODE)..." \
+        "==> [agent-verify] 检测到 Node/TypeScript 项目 ($NODE_PM, mode=$VERIFY_MODE)..."
     HAS_SCRIPT=$(python3 -c '
 import json
 try:
@@ -926,7 +1069,9 @@ except Exception:
             "$NODE_PM" run build
             VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] package.json 未定义 typecheck/build 脚本，跳过编译验证。"
+            _ai_guard_msg \
+                "==> [agent-verify] No typecheck/build script in package.json; skipping compile verification." \
+                "==> [agent-verify] package.json 未定义 typecheck/build 脚本，跳过编译验证。"
             VERIFY_STATUS=0
         fi
     else
@@ -935,13 +1080,17 @@ except Exception:
             "$NODE_PM" test
             VERIFY_STATUS=$?
         else
-            echo "==> [agent-verify] package.json 未定义 test 脚本，跳过单测验证。"
+            _ai_guard_msg \
+                "==> [agent-verify] No test script in package.json; skipping unit test verification." \
+                "==> [agent-verify] package.json 未定义 test 脚本，跳过单测验证。"
             VERIFY_STATUS=0
         fi
     fi
 
 elif [ "$DETECTED_STACK" = "go" ]; then
-    echo "==> [agent-verify] 检测到 Go 项目 (mode=$VERIFY_MODE)..."
+    _ai_guard_msg \
+        "==> [agent-verify] Go project detected (mode=$VERIFY_MODE)..." \
+        "==> [agent-verify] 检测到 Go 项目 (mode=$VERIFY_MODE)..."
     if [ "$VERIFY_MODE" = "compile" ]; then
         go build ./...
         VERIFY_STATUS=$?
@@ -971,7 +1120,9 @@ print(" ".join(sorted(pkgs)))
     fi
 
 elif [ "$DETECTED_STACK" = "rust" ]; then
-    echo "==> [agent-verify] 检测到 Rust 项目 (mode=$VERIFY_MODE)..."
+    _ai_guard_msg \
+        "==> [agent-verify] Rust project detected (mode=$VERIFY_MODE)..." \
+        "==> [agent-verify] 检测到 Rust 项目 (mode=$VERIFY_MODE)..."
     if [ "$VERIFY_MODE" = "compile" ]; then
         cargo check
         VERIFY_STATUS=$?
@@ -982,7 +1133,7 @@ elif [ "$DETECTED_STACK" = "rust" ]; then
     fi
 fi
 
-# 5. 防删测试/降断言凑绿检查 (DIFF-001-TEST-REGRESSION)
+# 5. Anti-test-deletion / assertion-weakening regression gate (DIFF-001-TEST-REGRESSION)
 TEST_REGRESSION_FAILED=0
 if [ $VERIFY_STATUS -eq 0 ] && [ $ALLOW_TEST_REDUCTION -eq 0 ] && git rev-parse -q --verify HEAD >/dev/null 2>&1; then
     if [ -x "$GUARD_ROOT/bin/guard-review" ]; then
@@ -994,14 +1145,16 @@ if [ $VERIFY_STATUS -eq 0 ] && [ $ALLOW_TEST_REDUCTION -eq 0 ] && git rev-parse 
         REG_RC=$?
         if [ $REG_RC -eq 1 ]; then
             TEST_REGRESSION_FAILED=1
-            echo "❌ ==> [agent-verify] 检测到疑似删测试或弱化断言凑绿，拒绝签发验证凭证:" >&2
+            _ai_guard_msg \
+                "❌ ==> [agent-verify] Suspected test deletion or weakened assertions detected; refusing to issue receipt:" \
+                "❌ ==> [agent-verify] 检测到疑似删测试或弱化断言凑绿，拒绝签发验证凭证:" >&2
             echo "$REG_OUT" >&2
             VERIFY_STATUS=1
         fi
     fi
 fi
 
-# 6. 记录验证熔断计数器 (连续失败 >= breaker_max_fails 时输出止损提醒)
+# 6. Record verify-breaker counter (emits stop-loss notice when consecutive failures >= breaker_max_fails)
 BREAKER_PASSED=0
 [ $VERIFY_STATUS -eq 0 ] && BREAKER_PASSED=1
 BREAKER_MSG=$(PYTHONPATH="$GUARD_ROOT${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
@@ -1017,7 +1170,7 @@ if (not passed) and st.get("tripped"):
 ' "$BREAKER_PASSED" "$VERIFY_MODE" <<< "$CHANGED_FILES" 2>/dev/null || true)
 
 if [ $VERIFY_STATUS -eq 0 ]; then
-    # 签发本地验证凭证 (.git/.ai_guard_verified) 供 pre-push 门禁核验 (同时记录暂存树与工作区树哈希及已跑测试)
+    # Sign local verification receipt (.git/.ai_guard_verified) for pre-push gate
     GIT_DIR=$(git rev-parse --git-dir 2>/dev/null)
     if [ -n "$GIT_DIR" ] && [ -d "$GIT_DIR" ]; then
         TREE_HASH=$(git write-tree 2>/dev/null)
@@ -1059,18 +1212,26 @@ with open(sys.argv[12], "w", encoding="utf-8") as fp:
 ' "$TREE_HASH" "$WORKTREE_TREE" "$HEAD_SHA" "$VERIFY_MODE" "$DETECTED_STACK" "$VERIFY_SOURCE" "$TARGET_JAVA_VERSION" "$MODULE_STR" "$TEST_CLASSES_CSV" "$TEST_FILES_CSV" "$RAN_TESTS" "$GIT_DIR/.ai_guard_verified" "$EXPLICIT_TESTS" "$FALLBACK_MODE" "$SKIPPED_BROKEN_TESTS_CSV" 2>/dev/null || true
     fi
 
-    echo "✅ ==> [agent-verify] 本地代码验证通过！(stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)"
+    _ai_guard_msg \
+        "✅ ==> [agent-verify] Local verification passed! (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)" \
+        "✅ ==> [agent-verify] 本地代码验证通过！(stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)"
     exit 0
 else
     if [ -n "$BREAKER_MSG" ]; then
         echo "🛑 $BREAKER_MSG" >&2
     fi
     if [ $TEST_REGRESSION_FAILED -eq 1 ]; then
-        echo "❌ ==> [agent-verify] 因测试回退门禁未通过而终止 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)。" >&2
+        _ai_guard_msg \
+            "❌ ==> [agent-verify] Aborted by test-regression gate (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)." \
+            "❌ ==> [agent-verify] 因测试回退门禁未通过而终止 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)。" >&2
     else
-        echo "❌ ==> [agent-verify] 验证失败 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)，请检查上方日志并纠错。"
+        _ai_guard_msg \
+            "❌ ==> [agent-verify] Verification failed (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE); inspect the log above." \
+            "❌ ==> [agent-verify] 验证失败 (stack=$DETECTED_STACK, source=$VERIFY_SOURCE, mode=$VERIFY_MODE)，请检查上方日志并纠错。"
         if [ "$VERIFY_MODE" = "changed-tests" ] && [ -z "$EXPLICIT_TESTS" ] && { [ "$DETECTED_STACK" = "maven" ] || [ "$DETECTED_STACK" = "gradle" ]; }; then
-            echo "    提示: 若命中无关既有测试的历史基线失败，可用 agent-verify --tests <TestClassA,TestClassB> 显式定向验证并签发单测凭证。" >&2
+            _ai_guard_msg \
+                "    Tip: if unrelated pre-existing baseline tests fail, run agent-verify --tests <TestClassA,TestClassB> to verify targeted tests and sign a receipt." \
+                "    提示: 若命中无关既有测试的历史基线失败，可用 agent-verify --tests <TestClassA,TestClassB> 显式定向验证并签发单测凭证。" >&2
         fi
     fi
     exit $VERIFY_STATUS

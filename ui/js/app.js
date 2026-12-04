@@ -7,6 +7,7 @@ import {
   storeToken,
 } from "./api.js";
 import { clearEl, h, showToast } from "./dom.js";
+import { detectInitialLocale, getLocale, setLocale, t } from "./i18n.js";
 import { renderAuditView } from "./views/audit.js";
 import { renderRulesView } from "./views/rules.js";
 import { renderStatusView } from "./views/status.js";
@@ -25,6 +26,7 @@ const state = {
 };
 
 let routeAbortController = null;
+let chromeLoaded = false;
 
 function getInitialTheme() {
   try {
@@ -38,6 +40,13 @@ function getInitialTheme() {
   return "dark";
 }
 
+function syncThemeButton() {
+  const btn = document.getElementById("btn-theme");
+  if (btn) {
+    btn.textContent = state.theme === "light" ? t("topbar.themeDark") : t("topbar.themeLight");
+  }
+}
+
 function applyTheme(theme) {
   state.theme = theme;
   if (theme === "light") {
@@ -45,10 +54,7 @@ function applyTheme(theme) {
   } else {
     document.documentElement.removeAttribute("data-theme");
   }
-  const btn = document.getElementById("btn-theme");
-  if (btn) {
-    btn.textContent = theme === "light" ? "深色主题" : "浅色主题";
-  }
+  syncThemeButton();
   try {
     window.localStorage.setItem(THEME_STORAGE_KEY, theme);
   } catch (err) {
@@ -144,7 +150,7 @@ function updateRepoSelector(repos) {
   state.repos = repos;
   const current = state.repo;
   clearEl(select);
-  select.appendChild(h("option", { value: "", text: "全部已发现仓库" }));
+  select.appendChild(h("option", { value: "", text: t("filter.allRepos") }));
   for (const r of repos) {
     const label = `${r.name || r.repo_path} (${r.event_count || 0})`;
     select.appendChild(h("option", { value: r.repo_path, text: label }));
@@ -187,6 +193,12 @@ async function refreshGlobalChrome() {
       fetchStatus(),
       fetchAudit({ since: state.since === "all" ? "" : state.since, hide_release: "0" }),
     ]);
+
+    if (statusPayload.locale) {
+      detectInitialLocale(statusPayload.locale);
+      syncThemeButton();
+    }
+
     const verEl = document.getElementById("app-version");
     if (verEl && statusPayload.version) {
       verEl.textContent = `v${statusPayload.version} · Governance`;
@@ -194,16 +206,18 @@ async function refreshGlobalChrome() {
     const pill = document.getElementById("armed-pill");
     if (pill && statusPayload.doctor) {
       const doc = statusPayload.doctor;
-      const armedAgents = (doc.agents || []).filter((a) => a.armed).length;
+      const agents = doc.agents || [];
+      const armedAgents = agents.filter((a) => a.armed).length;
+      const totalAgents = agents.length || 3;
       if (!doc.all_ok) {
         pill.className = "status-pill status-pill-error";
-        pill.textContent = "防线存在异常";
+        pill.textContent = t("topbar.armedError");
       } else if (doc.hooks_path && !doc.hooks_path.locked) {
         pill.className = "status-pill status-pill-warn";
-        pill.textContent = `全局 Hook 未锁定 · ${armedAgents}/3 Agent`;
+        pill.textContent = t("topbar.hooksUnlocked", { armed: armedAgents, total: totalAgents });
       } else {
         pill.className = "status-pill status-pill-ok";
-        pill.textContent = `防线已武装 · ${armedAgents}/3 Agent`;
+        pill.textContent = t("topbar.armedOk", { armed: armedAgents, total: totalAgents });
       }
 
       const docIssues = ((doc.summary && doc.summary.fail) || 0) + ((doc.summary && doc.summary.warn) || 0);
@@ -228,6 +242,7 @@ async function refreshGlobalChrome() {
     }
 
     updateRepoSelector(auditPayload.repos || []);
+    chromeLoaded = true;
     return { statusPayload, auditPayload };
   } catch (err) {
     console.warn("Global status refresh failed:", err);
@@ -253,7 +268,7 @@ async function renderCurrentRoute() {
   }
 
   clearEl(root);
-  root.appendChild(h("div", { className: "card", text: "正在加载治理数据..." }));
+  root.appendChild(h("div", { className: "card", text: t("app.loading") }));
 
   const ctx = {
     state,
@@ -285,8 +300,7 @@ async function renderCurrentRoute() {
     } else {
       await renderRulesView(root, ctx);
     }
-    const pill = document.getElementById("armed-pill");
-    if (pill && pill.textContent === "检查中...") {
+    if (!chromeLoaded) {
       await refreshGlobalChrome();
     }
   } catch (err) {
@@ -298,13 +312,13 @@ async function renderCurrentRoute() {
         h(
           "div",
           null,
-          h("div", { className: "alert-banner-title", text: "加载视图失败" }),
+          h("div", { className: "alert-banner-title", text: t("app.loadError") }),
           h("div", { className: "alert-banner-desc", text: err.message || String(err) })
         ),
         h("button", {
           type: "button",
           className: "btn btn-secondary btn-sm",
-          text: "重试",
+          text: t("common.retry"),
           onClick: () => renderCurrentRoute(),
         })
       )
@@ -341,7 +355,19 @@ function bindEvents() {
   document.getElementById("btn-refresh").addEventListener("click", async () => {
     await refreshGlobalChrome();
     await renderCurrentRoute();
-    showToast("已刷新治理态势");
+    showToast(t("toast.refreshed"));
+  });
+
+  document.getElementById("btn-lang").addEventListener("click", async () => {
+    const next = getLocale() === "zh" ? "en" : "zh";
+    setLocale(next);
+    syncThemeButton();
+    closeDrawer();
+    closeModal();
+    if (getStoredToken()) {
+      await refreshGlobalChrome();
+      await renderCurrentRoute();
+    }
   });
 
   document.getElementById("btn-theme").addEventListener("click", () => {
@@ -372,7 +398,7 @@ function bindEvents() {
       await refreshGlobalChrome();
       await renderCurrentRoute();
     } catch (err) {
-      showAuthOverlay(err.message || "令牌校验失败");
+      showAuthOverlay(err.message || t("auth.verifyFailed"));
     }
   });
 
@@ -389,8 +415,9 @@ function bindEvents() {
 }
 
 async function bootstrap() {
+  detectInitialLocale();
   applyTheme(getInitialTheme());
-  setUnauthorizedHandler(() => showAuthOverlay("会话令牌无效或已过期，请重新输入。"));
+  setUnauthorizedHandler(() => showAuthOverlay(t("auth.expired")));
   extractTokenFromHash();
   bindEvents();
 

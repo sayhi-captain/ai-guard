@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, List, Set
 
 from guard_lib.core.git_utils import git_last_commit_ts, is_git_repo, run_git
+from guard_lib.core.i18n import t
 from guard_lib.hygiene.branch_ledger import list_branches
 from guard_lib.hygiene.process_ledger import check_processes
 
@@ -82,11 +83,27 @@ def _parse_worktrees(repo_path: str, stale_days: int) -> List[Dict[str, Any]]:
 
         reasons: List[str] = []
         if prunable:
-            reasons.append("目录缺失/可清理 (git worktree prune)")
+            reasons.append(
+                t(
+                    "hygiene.workspace_hygiene.wt_prunable",
+                    "Missing directory / prunable (git worktree prune)",
+                )
+            )
         if merged:
-            reasons.append("分支已合并至 HEAD")
+            reasons.append(
+                t(
+                    "hygiene.workspace_hygiene.wt_merged",
+                    "Branch already merged into HEAD",
+                )
+            )
         if age_days >= stale_days:
-            reasons.append(f"已 {age_days} 天无新提交")
+            reasons.append(
+                t(
+                    "hygiene.workspace_hygiene.wt_stale",
+                    "No new commits for {age_days} days",
+                    age_days=age_days,
+                )
+            )
 
         findings.append(
             {

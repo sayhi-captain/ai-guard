@@ -3,11 +3,11 @@
 """
 Guard Audit (guard-audit) v3.1
 ------------------------------
-AI Agent 与人类主动会话巡检工具。
-1. 读取 audit/ 下的结构化日志 (interceptions.jsonl, bypasses.jsonl, lessons.jsonl, agent_hooks.jsonl)
-2. 按规则包 (common vs team) 统计拦截、人工豁免与 release 噪声区分
-3. 自动识别“同类问题重复出现 >=2 次”的高频踩坑聚簇，生成沉淀规则建议
-4. 支持 --record-lesson 记录人工 Review 发现的逻辑踩坑
+Session audit and rule-promotion tool for AI agents and developers:
+1. Reads structured logs under audit/ (interceptions.jsonl, bypasses.jsonl, lessons.jsonl, agent_hooks.jsonl)
+2. Summarizes interceptions, manual bypasses, and release-merge noise by rule pack
+3. Detects repeated failure clusters (>= 2 occurrences) and proposes rule promotion
+4. Supports --record-lesson to capture manual/review lessons and track staleness
 """
 
 import argparse
@@ -40,6 +40,7 @@ from guard_lib.core.audit_analytics import (
     search_lessons,
 )
 from guard_lib.core.eval_runner import format_eval_markdown, run_eval_suite
+from guard_lib.core.i18n import t
 from guard_lib.core.models import COLOR_GREEN, COLOR_RESET
 from guard_lib.packs import get_rule_pack_map, parse_pack_selection
 
@@ -55,38 +56,38 @@ def _parse_applies_to(values):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=f"Guard Audit v{VERSION} - 巡检与规则沉淀分析工具")
-    parser.add_argument("--json", action="store_true", help="以 JSON 格式输出原始统计数据与聚簇结果")
-    parser.add_argument("--clear-logs", action="store_true", help="归档/清空当前审计日志")
-    parser.add_argument("--since", type=str, help="按时间窗口过滤审计日志 (如 30m, 24h, 7d, 2w, YYYY-MM-DD)")
-    parser.add_argument("--record-lesson", nargs=2, metavar=("TAG", "SUMMARY"), help="记录一次人工/Review 踩坑 (累计 >=2 次将触发自动沉淀建议)")
-    parser.add_argument("--applies-to", action="append", default=[], help="绑定踩坑关联源码路径/Glob (可逗号分隔或重复传入，配合 --record-lesson)")
-    parser.add_argument("--supersede", type=str, metavar="ID_OR_TAG", help="废弃旧踩坑记录 (可单独执行或配合 --record-lesson 自动替换)")
-    parser.add_argument("--search", type=str, metavar="QUERY", help="按关键词/文件按需检索踩坑记忆 (活跃结论优先、废弃降权)")
-    parser.add_argument("--file", type=str, default="", help="按目标源码路径匹配 applies_to 踩坑记忆 (可配合 --search)")
-    parser.add_argument("--include-superseded", action="store_true", help="检索时包含已废弃 (superseded) 踩坑记录")
-    parser.add_argument("--check-stale", action="store_true", help="检查所有绑定 applies_to 的活跃踩坑是否因源码变更需复核")
-    parser.add_argument("--promote-lesson", type=str, metavar="TAG", help="基于已记录的踩坑标签生成 AGENTS.md 规则条目与静态规则骨架")
+    parser = argparse.ArgumentParser(description=f"Guard Audit v{VERSION} - Audit analytics and rule promotion CLI")
+    parser.add_argument("--json", action="store_true", help="Output raw statistics and clusters as JSON")
+    parser.add_argument("--clear-logs", action="store_true", help="Archive and reset current audit logs")
+    parser.add_argument("--since", type=str, help="Filter audit logs by time window (e.g. 30m, 24h, 7d, 2w, YYYY-MM-DD)")
+    parser.add_argument("--record-lesson", nargs=2, metavar=("TAG", "SUMMARY"), help="Record a manual/review lesson (>= 2 occurrences triggers promotion reminder)")
+    parser.add_argument("--applies-to", action="append", default=[], help="Bind source file paths/globs to a lesson (comma-separated or repeatable; use with --record-lesson)")
+    parser.add_argument("--supersede", type=str, metavar="ID_OR_TAG", help="Mark older lesson(s) as superseded (standalone or with --record-lesson)")
+    parser.add_argument("--search", type=str, metavar="QUERY", help="Search recorded lessons by keyword/file (active prioritized, superseded demoted)")
+    parser.add_argument("--file", type=str, default="", help="Match lessons whose applies_to covers this source path (use with --search)")
+    parser.add_argument("--include-superseded", action="store_true", help="Include superseded lessons in search results")
+    parser.add_argument("--check-stale", action="store_true", help="Check whether active source-bound lessons need review after code changes")
+    parser.add_argument("--promote-lesson", type=str, metavar="TAG", help="Generate AGENTS.md rule entry and static rule skeleton for a lesson tag")
     parser.add_argument(
         "--eval",
         nargs="?",
         const="__DEFAULT__",
         default=None,
         metavar="EVAL_JSON",
-        help="运行历史事故召回率与干净基线误报率评测集 (默认 tests/evals/incidents.json)",
+        help="Run incident recall and clean-baseline false-positive evaluation suite (default: tests/evals/incidents.json)",
     )
-    parser.add_argument("--packs", type=str, default=None, help="配合 --eval 使用: 指定启用的规则包 (core,java,team 或 common)")
-    parser.add_argument("--strict", action="store_true", help="配合 --eval 使用: 存在漏报或干净样本误报时返回非 0")
+    parser.add_argument("--packs", type=str, default=None, help="Rule packs to enable for --eval (core,java,team or common)")
+    parser.add_argument("--strict", action="store_true", help="Return non-zero for --eval if any incident is missed or clean sample has false positives")
     parser.add_argument(
         "--record-feedback",
         nargs=2,
         metavar=("RULE_ID", "DISPOSITION"),
-        help=f"记录对规则/Review 意见的真实处置结果 ({'/'.join(VALID_FEEDBACK_DISPOSITIONS)})",
+        help=f"Record disposition for a rule/review finding ({'/'.join(VALID_FEEDBACK_DISPOSITIONS)})",
     )
-    parser.add_argument("--note", type=str, default="", help="配合 --record-feedback 使用: 补充处置原因说明")
-    parser.add_argument("--scope", choices=["core", "java", "team", "common"], default="team", help="踩坑归属包 (core 核心 / java 语言 / team 团队，配合 --record-lesson 使用)")
-    parser.add_argument("--repo", type=str, help="指定目标仓库路径 (配合 --record-lesson / --search / --check-stale 使用)")
-    parser.add_argument("--include-test", action="store_true", help="统计时包含 source=test 的临时/测试仓库记录 (默认仅统计真实仓库)")
+    parser.add_argument("--note", type=str, default="", help="Optional explanation note (use with --record-feedback)")
+    parser.add_argument("--scope", choices=["core", "java", "team", "common"], default="team", help="Lesson target pack (core / java / team; use with --record-lesson)")
+    parser.add_argument("--repo", type=str, help="Target repository path (use with --record-lesson / --search / --check-stale)")
+    parser.add_argument("--include-test", action="store_true", help="Include source=test temporary/test repo records (default excludes test repos)")
     args = parser.parse_args()
 
     audit_dir = get_audit_dir()
@@ -126,17 +127,28 @@ def main() -> None:
         if args.json:
             print(json.dumps(rec, indent=2, ensure_ascii=False))
         else:
-            print(
-                f"{COLOR_GREEN}✅ 已记录规则反馈 `{rec['rule_id']}` -> `{rec['disposition']}`"
-                + (f" ({rec['note']})" if rec.get("note") else "")
-                + f"{COLOR_RESET}"
+            note_part = f" ({rec['note']})" if rec.get("note") else ""
+            msg = t(
+                "bin.audit.feedback_recorded",
+                "Recorded rule feedback `{rule_id}` -> `{disposition}`",
+                rule_id=rec["rule_id"],
+                disposition=rec["disposition"],
             )
+            print(f"{COLOR_GREEN}✅ {msg}{note_part}{COLOR_RESET}")
         sys.exit(0)
 
     if args.promote_lesson:
         promo = build_promote_lesson(args.promote_lesson, audit_dir=audit_dir)
         if not promo:
-            print(f"Error: No recorded lessons found for tag '{args.promote_lesson}' in {lesson_log}.", file=sys.stderr)
+            print(
+                t(
+                    "bin.audit.promote_not_found",
+                    "Error: No recorded lessons found for tag '{tag}' in {path}.",
+                    tag=args.promote_lesson,
+                    path=lesson_log,
+                ),
+                file=sys.stderr,
+            )
             sys.exit(1)
         print(promo["full_markdown"])
         sys.exit(0)
@@ -153,10 +165,28 @@ def main() -> None:
         )
         commit_hint = f" @{(rec.get('commit') or '')[:8]}" if rec.get("commit") else ""
         print(
-            f"{COLOR_GREEN}✅ 已记录踩坑事件 [{rec['scope']}] {rec['id']} {rec['tag']}{commit_hint}: {rec['summary']}{COLOR_RESET}"
+            f"{COLOR_GREEN}✅ "
+            + t(
+                "bin.audit.lesson_recorded",
+                "Recorded lesson [{scope}] {id} {tag}{commit_hint}: {summary}",
+                scope=rec["scope"],
+                id=rec["id"],
+                tag=rec["tag"],
+                commit_hint=commit_hint,
+                summary=rec["summary"],
+            )
+            + f"{COLOR_RESET}"
         )
         if rec.get("superseded_count"):
-            print(f"   ♻️  已自动将 {rec['superseded_count']} 条旧结论 (`{args.supersede}`) 标记为 superseded 降权。")
+            print(
+                f"   ♻️  "
+                + t(
+                    "bin.audit.lesson_superseded_auto",
+                    "Automatically marked {count} previous lesson(s) (`{ref}`) as superseded.",
+                    count=rec["superseded_count"],
+                    ref=args.supersede,
+                )
+            )
         all_lessons = load_jsonl(lesson_log)
         same_tag = [
             ls
@@ -165,16 +195,35 @@ def main() -> None:
         ]
         if len(same_tag) >= 2:
             print(
-                f"⚠️  [沉淀触发] 标签 '{rec['tag']}' 已累计出现 {len(same_tag)} 次！请立即将其固化为 rules/{rec['scope']}/ 规范或静态规则。"
+                f"⚠️  "
+                + t(
+                    "bin.audit.promotion_triggered",
+                    "[Promotion Triggered] Tag '{tag}' has reached {count} occurrences (>= 2)! Promote it immediately into rules/{scope}/ guidelines or a static rule.",
+                    tag=rec["tag"],
+                    count=len(same_tag),
+                    scope=rec["scope"],
+                )
             )
         sys.exit(0)
 
     if args.supersede:
         cnt = supersede_lesson(args.supersede, audit_dir=audit_dir)
         if cnt:
-            print(f"{COLOR_GREEN}✅ 已将 {cnt} 条匹配 `{args.supersede}` 的活跃踩坑记录标记为 superseded。{COLOR_RESET}")
+            print(
+                f"{COLOR_GREEN}✅ "
+                + t(
+                    "bin.audit.supersede_ok",
+                    "Marked {count} active lesson(s) matching `{ref}` as superseded.",
+                    count=cnt,
+                    ref=args.supersede,
+                )
+                + f"{COLOR_RESET}"
+            )
             sys.exit(0)
-        print(f"⚠️ 未找到匹配的活跃踩坑记录: `{args.supersede}`", file=sys.stderr)
+        print(
+            f"⚠️ {t('bin.audit.supersede_not_found', 'No matching active lessons found: `{ref}`', ref=args.supersede)}",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     if args.check_stale:
@@ -184,13 +233,20 @@ def main() -> None:
         if args.json:
             print(json.dumps({"total": len(evaluated), "needs_review": stale}, indent=2, ensure_ascii=False))
         elif stale:
-            print(f"⚠️ 检测到 {len(stale)} 条踩坑记忆因关联源码变更需复核:")
+            print(
+                f"⚠️ "
+                + t(
+                    "bin.audit.stale_found",
+                    "Detected {count} lesson(s) needing review due to bound source changes:",
+                    count=len(stale),
+                )
+            )
             for ls in stale:
                 print(
                     f"- [{ls.get('id', '-')}] `{ls.get('tag')}`: {ls.get('summary')} — {ls.get('stale_reason', '')}"
                 )
         else:
-            print("✅ 所有绑定源码的活跃踩坑记忆均为最新状态。")
+            print(f"✅ {t('bin.audit.stale_none', 'All active source-bound lessons are up to date.')}")
         sys.exit(0)
 
     if args.search is not None or args.file:
@@ -204,12 +260,16 @@ def main() -> None:
         if args.json:
             print(json.dumps(hits, indent=2, ensure_ascii=False))
         elif not hits:
-            print("ℹ️ 未检索到匹配的踩坑记忆。")
+            print(f"ℹ️ {t('bin.audit.search_empty', 'No matching lessons found.')}")
         else:
-            print(f"🔎 检索到 {len(hits)} 条相关踩坑记忆:")
+            print(f"🔎 {t('bin.audit.search_found', 'Found {count} matching lesson(s):', count=len(hits))}")
             for ls in hits:
                 eff = ls.get("effective_status", "active")
-                badge = {"active": "🟢", "needs_review": "🟡 待复核", "superseded": "⚪ 已废弃"}.get(eff, "🟢")
+                badge = {
+                    "active": "🟢",
+                    "needs_review": f"🟡 {t('bin.audit.badge_needs_review', 'Needs Review')}",
+                    "superseded": f"⚪ {t('bin.audit.badge_superseded', 'Superseded')}",
+                }.get(eff, "🟢")
                 extra = f" | {ls['stale_reason']}" if ls.get("stale_reason") else ""
                 print(
                     f"- {badge} `{ls.get('tag')}` ({ls.get('id', '-')}, {ls.get('scope', 'team')}): {ls.get('summary')}{extra}"
@@ -219,11 +279,15 @@ def main() -> None:
     if args.clear_logs:
         archived_files = archive_audit_logs(audit_dir=audit_dir)
         if archived_files:
-            print(f"{COLOR_GREEN}✅ 历史审计日志已安全归档并重置：{COLOR_RESET}")
+            print(
+                f"{COLOR_GREEN}✅ {t('bin.audit.logs_archived', 'Historical audit logs safely archived and reset:')}{COLOR_RESET}"
+            )
             for af in archived_files:
-                print(f"   📦 归档路径: {af}")
+                print(f"   📦 {t('bin.audit.archive_path', 'Archive path: {path}', path=af)}")
         else:
-            print(f"{COLOR_GREEN}✅ 审计日志已重置（无历史数据需要归档）。{COLOR_RESET}")
+            print(
+                f"{COLOR_GREEN}✅ {t('bin.audit.logs_reset_empty', 'Audit logs reset (no historical data to archive).')}{COLOR_RESET}"
+            )
         sys.exit(0)
 
     try:

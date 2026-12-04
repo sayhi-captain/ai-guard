@@ -15,6 +15,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from guard_lib.core.git_utils import is_git_repo, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.state_store import guard_state_dir, read_json, update_json
 
@@ -153,12 +154,30 @@ def check_processes(repo_path: str) -> Dict[str, Any]:
             alive_count += 1
             rec_head = str(item.get("head_sha") or "")
             if rec_head and git_meta["head_sha"] and rec_head != git_meta["head_sha"]:
-                stale_reasons.append(f"HEAD 已变更 ({rec_head[:8]} -> {git_meta['head_sha'][:8]})")
+                stale_reasons.append(
+                    t(
+                        "hygiene.process_ledger.head_changed",
+                        "HEAD changed ({old_sha} -> {new_sha})",
+                        old_sha=rec_head[:8],
+                        new_sha=git_meta["head_sha"][:8],
+                    )
+                )
             started_epoch = float(item.get("started_epoch", 0) or 0)
             if started_epoch > 0 and dirty_mtime > started_epoch + 1.0:
-                stale_reasons.append("工作区存在晚于进程启动时间的源码改动，疑似仍在测试老进程")
+                stale_reasons.append(
+                    t(
+                        "hygiene.process_ledger.source_modified",
+                        "Working tree has source edits newer than process start time; tests may be hitting a stale process",
+                    )
+                )
             if port > 0 and port_open is False:
-                stale_reasons.append(f"端口 {port} 未监听")
+                stale_reasons.append(
+                    t(
+                        "hygiene.process_ledger.port_not_listening",
+                        "Port {port} is not listening",
+                        port=port,
+                    )
+                )
         else:
             dead_count += 1
 

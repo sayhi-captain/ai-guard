@@ -27,6 +27,7 @@ if BASE_DIR not in sys.path:
 from guard_lib import VERSION
 from guard_lib.core.cli_io import write_or_print
 from guard_lib.core.git_utils import detect_repo_stack
+from guard_lib.core.i18n import t
 from guard_lib.hygiene.churn_analyzer import analyze_churn
 from guard_lib.hygiene.doc_gardener import scan_docs
 from guard_lib.hygiene.infra_indexer import render_infra_index, scan_dup_utils
@@ -42,10 +43,10 @@ def _render_repo_agents_map(repo_path: str, dup_utils: Dict[str, Any], module_su
     repo_name = os.path.basename(abs_repo) or "repo"
     if module_subpath:
         norm_mod = module_subpath.replace("\\", "/").strip("/")
-        title = f"# {repo_name}/{norm_mod} — 模块级 AGENTS 地图 (精简导航，严禁超过 120 行)"
+        title = f"# {repo_name}/{norm_mod} — Module AGENTS Map (Concise Index, <= 120 lines)"
     else:
         norm_mod = ""
-        title = f"# {repo_name} — AGENTS 地图 (精简导航，严禁超过 120 行)"
+        title = f"# {repo_name} — AGENTS Map (Concise Index, <= 120 lines)"
 
     stack = detect_repo_stack(abs_repo)
     stack_parts = []
@@ -64,52 +65,52 @@ def _render_repo_agents_map(repo_path: str, dup_utils: Dict[str, Any], module_su
         label_map = {"typescript": "Node / TypeScript", "javascript": "Node / JavaScript", "python": "Python", "go": "Go", "rust": "Rust"}
         stack_parts.append(label_map.get(lang, lang))
     if not stack_parts:
-        stack_parts.append("General Repository (请补充语言与框架版本)")
+        stack_parts.append("General Repository (fill in language and framework versions)")
 
-    verify_cmd = "agent-verify --changed-tests" if stack.get("languages") else "请填写局部测试命令"
+    verify_cmd = "agent-verify --changed-tests" if stack.get("languages") else "<fill-in scoped test command>"
     utils = dup_utils.get("util_classes", [])[:8]
 
     lines = [
         title,
         "",
-        "## 1. 技术栈与基座版本",
-        f"- **技术栈**: {' + '.join(stack_parts)}",
-        "- **护栏规则**: `ai-guard --staged` (提交前自动检查) · `guard-review diff` (Diff 独立审查) · `ai-guard ci --base origin/main` (CI 兜底)",
+        "## 1. Tech Stack & Runtime Versions",
+        f"- **Stack**: {' + '.join(stack_parts)}",
+        "- **Guardrails**: `ai-guard --staged` (pre-commit check) · `guard-review diff` (independent diff review) · `ai-guard ci --base origin/main` (CI gate)",
         "",
-        "## 2. 开发与验证入口",
-        f"- **局部改动验证**: `{verify_cmd}`",
-        "- **整体验收回归**: `agent-verify --full-verify`（禁止局部微调时频繁全量重测）",
-        "- **仓库健康体检**: `guard-hygiene all --dir .` · `guard-hygiene churn --days 30`",
+        "## 2. Development & Verification Commands",
+        f"- **Scoped Verification**: `{verify_cmd}`",
+        "- **Full Regression**: `agent-verify --full-verify` (do not run repeatedly for small edits)",
+        "- **Repository Hygiene**: `guard-hygiene all --dir .` · `guard-hygiene churn --days 30`",
         "",
-        "## 3. 既有基建与工具索引（新增工具方法前必查）",
+        "## 3. Existing Utilities & Infrastructure Index (Check Before Adding Helpers)",
     ]
     if utils:
         for u in utils:
             ms = ", ".join(f"`{m}()`" for m in u["methods"][:5]) or "-"
             lines.append(f"- `{u['file']}` ({u['class']}): {ms}")
     else:
-        lines.append("- 运行 `guard-hygiene dup-utils --dir . --emit-infra-index` 生成并维护既有工具索引。")
+        lines.append("- Run `guard-hygiene dup-utils --dir . --emit-infra-index` to generate and maintain the utility index.")
 
     if norm_mod:
         lines.extend(
             [
                 "",
-                f"## 4. 模块 `{norm_mod}` 核心不变量与入口",
-                "- 请列出本模块的核心入口类、不可破坏的业务不变量与对应核心测试类。",
-                "- 若属于高风险链路，请同步登记至 `.ai-guard/critical-paths.json`。",
+                f"## 4. Module `{norm_mod}` Core Invariants & Entrypoints",
+                "- List this module's core entrypoint classes, non-negotiable business invariants, and key test classes.",
+                "- If this module handles high-risk flows, register it in `.ai-guard/critical-paths.json`.",
             ]
         )
     else:
         lines.extend(
             [
                 "",
-                "## 4. 高频红线与沉淀规范（同类踩坑 ≥2 次立即追加至此）",
-                "- 修改前先阅读全局规范并按 `PLAN-TEMPLATE.md` 输出可读方案；复杂 Bug ≥2 轮未收敛执行置信度止损。",
-                "- 严禁新增 `fallback` 废弃分支、空 `catch`、硬编码环境 URL/IP 及无断言凑数单测。",
-                "- 核心链路登记于 `.ai-guard/critical-paths.json`，改动前先补特征测试 (`guard-review packet --mode characterize`)。",
+                "## 4. High-Frequency Redlines & Promoted Lessons (Promote After >= 2 Occurrences)",
+                "- Read global guidelines and follow `PLAN-TEMPLATE.md` before major changes; stop and pivot after 2-3 non-converging bug-fix rounds.",
+                "- Never add redundant `fallback` branches, empty `catch` blocks, hardcoded env URLs/IPs, or assertion-free tests.",
+                "- Register critical flows in `.ai-guard/critical-paths.json` and add characterization tests (`guard-review packet --mode characterize`) before refactoring.",
                 "",
-                "## 5. 发布与安全兜底",
-                "- 发布前执行 `guard-release check --dir .`；关键变更前执行 `guard-release snapshot` 保留回滚快照。",
+                "## 5. Release & Safety Gate",
+                "- Run `guard-release check --dir .` before releasing; take a rollback snapshot with `guard-release snapshot` before risky changes.",
                 "",
             ]
         )
@@ -120,34 +121,34 @@ def _scaffold_review_md(target_dir: str) -> None:
     """Generate a concise repository-level REVIEW.md contract (<=120 lines)."""
     dest = os.path.join(target_dir, "REVIEW.md")
     if os.path.exists(dest):
-        print(f"ℹ️ 已存在，跳过覆盖: {dest}")
+        print(f"ℹ️ {t('bin.hygiene.file_exists_skip', 'Already exists, skipping overwrite: {path}', path=dest)}")
         return
     repo_name = os.path.basename(os.path.abspath(target_dir)) or "repo"
-    content = f"""# {repo_name} — Code Review 契约 (`REVIEW.md`, 建议 ≤ 80 行)
+    content = f"""# {repo_name} — Code Review Contract (`REVIEW.md`, recommended <= 80 lines)
 
-> 本文件由代码 Owner 维护，供人类 Reviewer 与 AI 审查者（`guard-review packet`）统一遵循。
+> Maintained by code owners and followed by both human reviewers and AI reviewers (`guard-review packet`).
 
-## 1. 什么算阻塞级失败 (`[Important]`)
-- 破坏核心业务不变量、数据一致性、并发安全或资金/资费/状态机边界。
-- 破坏公共 API / RPC 契约、引入未处理异常路径或显式数据库锁 / 事务内远程调用。
-- 引入高危安全缺陷（明文凭据、SQL/SpEL 注入、不安全反序列化、越权访问）。
-- 删减有效测试或通过空断言/`@Ignore` 制造假绿；文档与实际行为/配置不一致。
+## 1. Blocking Failures (`[Important]`)
+- Breaking core business invariants, data consistency, concurrency safety, or billing/state-machine boundaries.
+- Breaking public API / RPC contracts, introducing unhandled failure paths, explicit DB locks, or remote calls inside transactions.
+- High-risk security flaws (hardcoded secrets, SQL/SpEL injection, unsafe deserialization, broken authorization).
+- Deleting valid tests, faking green tests with empty assertions / `@Ignore`, or leaving docs out of sync with behavior/config.
 
-## 2. 限制吹毛求疵 (`[Nit]` 抑制规则)
-- 不对纯命名偏好、排版风格或与本次改动无关的存量代码发起阻塞意见。
-- 发现非本次 Diff 引入的历史问题时，一律标注 `[Pre-existing]`，不扣分、不要求顺手大改。
-- 同类问题在多处出现时，按**问题类别**合并为一条意见，避免逐行打地鼠。
+## 2. Nit Suppression (`[Nit]` Restraint)
+- Do not block on naming taste, formatting preferences, or legacy code outside the current diff.
+- Label issues not introduced by the current diff as `[Pre-existing]` without requesting out-of-scope rewrites.
+- Group repeated occurrences of the same issue into one finding by rule/category.
 
-## 3. 忽略路径（无需人工/AI 逐行深审）
-- 自动生成代码、锁文件、测试夹具与归档文档（如 `docs/plans/done/**`、`tests/fixtures/**`）。
+## 3. Ignored Paths (Skip Line-by-Line Deep Review)
+- Generated code, lockfiles, test fixtures, and archived plans (e.g. `docs/plans/done/**`, `tests/fixtures/**`).
 
-## 4. 输出格式硬契约
-- 顶层必须给出摘要计数：`Important: N | Nit: M | Pre-existing: K`；若无阻塞项，明确写明 `No Important Issues Found`。
-- 每条意见必须引用真实 `file:line` 源码实证与触发路径，严禁猜测文件名或编造调用链。
+## 4. Required Output Contract
+- Include a top-level summary count: `Important: N | Nit: M | Pre-existing: K`; if none are blocking, state `No Important Issues Found`.
+- Cite verified `file:line` source evidence and trigger paths for every finding; never fabricate file names or call chains.
 """
     with open(dest, "w", encoding="utf-8") as fp:
         fp.write(content)
-    print(f"✅ 已生成仓库级审查契约: {dest}")
+    print(f"✅ {t('bin.hygiene.scaffold_review_md', 'Generated repository review contract: {path}', path=dest)}")
 
 
 def _scaffold_plans(target_dir: str) -> None:
@@ -163,26 +164,27 @@ def _scaffold_plans(target_dir: str) -> None:
     if not os.path.exists(readme):
         with open(readme, "w", encoding="utf-8") as fp:
             fp.write(
-                "# 执行方案生命周期管理 (Plans Lifecycle)\n\n"
-                "- `active/`: 进行中的技术方案（超过 30 天未更新将被 `guard-hygiene docs` 告警）。\n"
-                "- `done/`: 已上线并归档的历史方案。\n"
+                "# Plans Lifecycle Management\n\n"
+                "- `active/`: In-progress technical plans (warned by `guard-hygiene docs` if untouched for > 30 days).\n"
+                "- `done/`: Shipped and archived historical plans.\n"
             )
-    print(f"✅ 已初始化方案生命周期目录: {os.path.join(target_dir, 'docs', 'plans')}")
+    plans_dir = os.path.join(target_dir, "docs", "plans")
+    print(f"✅ {t('bin.hygiene.scaffold_plans', 'Initialized plans lifecycle directory: {path}', path=plans_dir)}")
 
 
 def _scaffold_progress_json(target_dir: str) -> None:
     """F2: Generate structured progress.json with default failing status for long-running tasks."""
     dest = os.path.join(target_dir, "progress.json")
     if os.path.exists(dest):
-        print(f"ℹ️ 已存在，跳过覆盖: {dest}")
+        print(f"ℹ️ {t('bin.hygiene.file_exists_skip', 'Already exists, skipping overwrite: {path}', path=dest)}")
         return
     template = {
         "schema_version": "1.0",
-        "note": "默认 status 为 failing，仅在 verify_cmd 实测通过后才允许更新为 passing。",
+        "note": "Default status is failing; update to passing only after verify_cmd succeeds.",
         "features": [
             {
                 "id": "example-feature-1",
-                "description": "请替换为具体可验证交付项",
+                "description": "Replace with a concrete verifiable deliverable",
                 "status": "failing",
                 "verify_cmd": "agent-verify --changed-tests",
                 "verified_at": "",
@@ -192,7 +194,7 @@ def _scaffold_progress_json(target_dir: str) -> None:
     with open(dest, "w", encoding="utf-8") as fp:
         json.dump(template, fp, indent=2, ensure_ascii=False)
         fp.write("\n")
-    print(f"✅ 已生成结构化进度文件: {dest}")
+    print(f"✅ {t('bin.hygiene.scaffold_progress', 'Generated structured progress file: {path}', path=dest)}")
 
 
 def _scaffold_archunit_template(target_dir: str) -> None:
@@ -202,10 +204,10 @@ def _scaffold_archunit_template(target_dir: str) -> None:
     content = """package com.example.arch;
 
 /*
- * ArchUnit 架构防线模板 (E1 - JUnit 4 + Java 8 兼容)
+ * ArchUnit Architecture Guardrail Template (E1 - JUnit 4 + Java 8 compatible)
  * -----------------------------------------------------------------
- * 依赖版本提示: 引入 archunit-junit4 前请锁定支持 Java 8 的版本 (如 1.3.0, Apache-2.0 协议)。
- * 存量违规治理: 可使用 FreezingArchRule.freeze(rule) 冻结历史存量，仅阻断新增违规。
+ * Dependency note: pin a Java 8 compatible archunit-junit4 version (e.g. 1.3.0, Apache-2.0).
+ * Legacy baseline: wrap rules with FreezingArchRule.freeze(rule) to freeze existing violations and block new ones.
  */
 
 import com.tngtech.archunit.core.domain.JavaClasses;
@@ -228,7 +230,7 @@ public class ArchitectureGuardTest {
                 .withImportOption(ImportOption.Predefined.DO_NOT_INCLUDE_TESTS)
                 .importPackages(BASE_PACKAGE);
 
-        // LSN-003: 事务内严禁同步调用 Dubbo @Reference 远程客户端
+        // LSN-003: Never invoke synchronous Dubbo @Reference clients inside @Transactional methods
         ArchRule rule = methods()
                 .that().areAnnotatedWith(Transactional.class)
                 .should().onlyCallMethodsThat(
@@ -255,7 +257,9 @@ public class ArchitectureGuardTest {
 """
     with open(dest, "w", encoding="utf-8") as fp:
         fp.write(content)
-    print(f"✅ 已生成 ArchUnit (JUnit 4 / Java 8) 架构测试模板: {dest}")
+    print(
+        f"✅ {t('bin.hygiene.scaffold_archunit', 'Generated ArchUnit (JUnit 4 / Java 8) architecture test template: {path}', path=dest)}"
+    )
 
 
 def _scaffold_ci_templates(target_dir: str) -> None:
@@ -265,8 +269,8 @@ def _scaffold_ci_templates(target_dir: str) -> None:
     ci_yml = os.path.join(tpl_dir, "ci-guard-gate.yml")
     with open(ci_yml, "w", encoding="utf-8") as fp:
         fp.write(
-            "# AI Local Guard CI 兜底与核心链路变异/覆盖率模板 (E5 + B6)\n"
-            "# 建议在 release/* 和主干保护分支设为 Required Check\n\n"
+            "# AI Local Guard CI gate & critical-path mutation/coverage template (E5 + B6)\n"
+            "# Recommended as a Required Check on release/* and protected mainlines\n\n"
             "stages:\n"
             "  - guard\n"
             "  - critical-verify\n\n"
@@ -279,7 +283,7 @@ def _scaffold_ci_templates(target_dir: str) -> None:
             "    when: always\n"
             "    paths:\n"
             "      - gl-sast-ai-guard.sarif\n\n"
-            "# B6: 仅对核心链路跑 PIT 增量变异测试 + diff-cover (请锁定兼容 Java 8 的 pitest-maven 版本)\n"
+            "# B6: Run incremental PIT mutation tests + diff-cover on critical paths (pin Java 8 compatible pitest-maven)\n"
             "critical_path_mutation_and_diff_cover:\n"
             "  stage: critical-verify\n"
             "  script:\n"
@@ -287,14 +291,16 @@ def _scaffold_ci_templates(target_dir: str) -> None:
             "    - mvn org.pitest:pitest-maven:scmMutationCoverage -DmutationThreshold=60 -DwithHistory=true\n"
             "    - diff-cover target/site/jacoco/jacoco.xml --compare-branch=\"origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:-main}\" --fail-under=80\n"
         )
-    print(f"✅ 已生成 CI 兜底与核心链路变异测试模板: {ci_yml}")
+    print(
+        f"✅ {t('bin.hygiene.scaffold_ci', 'Generated CI gate and critical-path mutation test template: {path}', path=ci_yml)}"
+    )
 
 
 def _format_markdown_report(repo_path: str, results: Dict[str, Any], show_styles_empty: bool = False) -> str:
     lines = [
-        f"# 🧹 AI Local Guard 仓库健康体检报告 (v{VERSION})",
+        f"# 🧹 {t('bin.hygiene.report_title', 'AI Local Guard Repository Health Report (v{version})', version=VERSION)}",
         "",
-        f"- **目标目录**: `{os.path.abspath(repo_path)}`",
+        f"- {t('bin.hygiene.target_dir', '**Target Directory**: `{path}`', path=os.path.abspath(repo_path))}",
         "",
     ]
 
@@ -302,156 +308,197 @@ def _format_markdown_report(repo_path: str, results: Dict[str, Any], show_styles
         d = results["docs"]
         code_stale = d.get("code_bound_stale_docs", [])
         stale_plans = d.get("stale_active_plans", [])
-        lines.append("## 1. 文档巡检 (Doc Gardening)")
+        lines.append(f"## 1. {t('bin.hygiene.sec_docs', 'Doc Gardening')}")
         lines.append(
-            f"- 扫描 Markdown 文档: **{d['total_docs']}** 篇 | 断链/无效路径: **{len(d['broken_links'])}** 处 | 代码绑定过期: **{len(code_stale)}** 篇 | 疑似时间过期: **{len(d['stale_docs'])}** 篇 | 偏长(>300行): **{len(d['bloated_docs'])}** 篇 | 地图文档超限: **{len(d.get('bloated_maps', []))}** 篇"
+            f"- {t('bin.hygiene.docs_summary', 'Markdown docs scanned: **{total}** | Broken links: **{broken}** | Code-bound stale: **{code_stale}** | Time-stale: **{stale}** | Bloated (>300 lines): **{bloated}** | Oversized maps: **{maps}**', total=d['total_docs'], broken=len(d['broken_links']), code_stale=len(code_stale), stale=len(d['stale_docs']), bloated=len(d['bloated_docs']), maps=len(d.get('bloated_maps', [])))}"
         )
         for bm in d.get("bloated_maps", []):
-            lines.append(f"  - 🗺️ 地图文档过长 `{bm['file']}` ({bm['lines']} 行 > {bm['limit']} 行上限，建议拆分为独立细则文档)")
+            lines.append(
+                f"  - 🗺️ {t('bin.hygiene.bloated_map_item', 'Oversized map `{file}` ({lines} lines > {limit} limit; split into focused guides)', file=bm['file'], lines=bm['lines'], limit=bm['limit'])}"
+            )
         for bl in d["broken_links"][:15]:
-            lines.append(f"  - 🔗 断链 `{bl['file']}:{bl['line_no']}` -> `{bl['ref']}` ({bl['kind']})")
+            lines.append(
+                f"  - 🔗 {t('bin.hygiene.broken_link_item', 'Broken link `{file}:{line_no}` -> `{ref}` ({kind})', file=bl['file'], line_no=bl['line_no'], ref=bl['ref'], kind=bl['kind'])}"
+            )
         for cs in code_stale[:10]:
             lines.append(
-                f"  - 📌 代码已变但绑定文档未更新 `{cs['file']}` (关联变动: {', '.join(cs['newer_code_files'])})"
+                f"  - 📌 {t('bin.hygiene.code_stale_item', 'Bound doc not updated after code changes `{file}` (changed: {files})', file=cs['file'], files=', '.join(cs['newer_code_files']))}"
             )
         for sd in d["stale_docs"][:10]:
-            lines.append(f"  - 🕰️ 疑似过期 `{sd['file']}` (滞后代码最新提交 {sd['lag_days']} 天)")
+            lines.append(
+                f"  - 🕰️ {t('bin.hygiene.stale_doc_item', 'Potentially stale `{file}` (lags latest code commit by {days} days)', file=sd['file'], days=sd['lag_days'])}"
+            )
         for sp in stale_plans[:10]:
-            lines.append(f"  - 📋 活跃方案超期未归档 `{sp['file']}` (已 {sp['age_days']} 天未更新，完成后请移至 `docs/plans/done/`)")
+            lines.append(
+                f"  - 📋 {t('bin.hygiene.stale_plan_item', 'Stale active plan `{file}` (untouched for {days} days; move to `docs/plans/done/` once shipped)', file=sp['file'], days=sp['age_days'])}"
+            )
         for bd in d["bloated_docs"][:10]:
-            lines.append(f"  - 📄 篇幅偏长 `{bd['file']}` ({bd['lines']} 行，建议瘦身避免撑爆 Agent 上下文)")
+            lines.append(
+                f"  - 📄 {t('bin.hygiene.bloated_doc_item', 'Long doc `{file}` ({lines} lines; trim to keep agent context lean)', file=bd['file'], lines=bd['lines'])}"
+            )
         sprawl = d.get("plan_doc_sprawl", [])
         if sprawl:
-            lines.append(f"  - 📚 历史方案文档堆积 ({len(sprawl)} 篇): {', '.join(sprawl[:6])}... 建议定期归档清理")
+            lines.append(
+                f"  - 📚 {t('bin.hygiene.plan_sprawl_item', 'Accumulated historical plan docs ({count}): {sample}... consider archiving', count=len(sprawl), sample=', '.join(sprawl[:6]))}"
+            )
         lines.append("")
 
     if "tests" in results:
-        t = results["tests"]
-        lines.append("## 2. 测试瘦身巡检 (Test Slimming)")
+        ts = results["tests"]
+        lines.append(f"## 2. {t('bin.hygiene.sec_tests', 'Test Slimming')}")
         lines.append(
-            f"- 扫描测试类: **{t['total_test_files']}** 个 | 低价值/无断言: **{len(t['trivial_findings'])}** 处 | 被禁用/跳过: **{len(t['disabled_findings'])}** 处 | 超大测试类: **{len(t['oversized_classes'])}** 个"
+            f"- {t('bin.hygiene.tests_summary', 'Test files scanned: **{total}** | Trivial/assertion-free: **{trivial}** | Disabled/skipped: **{disabled}** | Oversized test classes: **{oversized}**', total=ts['total_test_files'], trivial=len(ts['trivial_findings']), disabled=len(ts['disabled_findings']), oversized=len(ts['oversized_classes']))}"
         )
-        for tf in t["trivial_findings"][:15]:
-            lines.append(f"  - 🧪 低价值单测 `{tf['file']}:{tf['line_no']}` — {tf['snippet']}")
-        for df in t["disabled_findings"][:15]:
-            lines.append(f"  - 🚫 禁用/跳过 `{df['file']}:{df['line_no']}` — {df['snippet']}")
-        for oc in t["oversized_classes"][:10]:
-            lines.append(f"  - 📦 超大测试类 `{oc['file']}` ({oc['lines']} 行, {oc['test_methods']} 个 @Test)")
+        for tf in ts["trivial_findings"][:15]:
+            lines.append(
+                f"  - 🧪 {t('bin.hygiene.trivial_test_item', 'Low-value test `{file}:{line_no}` — {snippet}', file=tf['file'], line_no=tf['line_no'], snippet=tf['snippet'])}"
+            )
+        for df in ts["disabled_findings"][:15]:
+            lines.append(
+                f"  - 🚫 {t('bin.hygiene.disabled_test_item', 'Disabled/skipped `{file}:{line_no}` — {snippet}', file=df['file'], line_no=df['line_no'], snippet=df['snippet'])}"
+            )
+        for oc in ts["oversized_classes"][:10]:
+            lines.append(
+                f"  - 📦 {t('bin.hygiene.oversized_test_item', 'Oversized test class `{file}` ({lines} lines, {methods} @Test methods)', file=oc['file'], lines=oc['lines'], methods=oc['test_methods'])}"
+            )
         lines.append("")
 
     if "dup_utils" in results:
         u = results["dup_utils"]
         dup_bodies = u.get("duplicate_bodies", [])
-        lines.append("## 3. 重复基建/工具类与内容重复巡检 (Duplicate Utils & Content Dedup)")
+        lines.append(f"## 3. {t('bin.hygiene.sec_dup_utils', 'Duplicate Utilities & Content Dedup')}")
         lines.append(
-            f"- 发现工具模块: **{u['total_utils']}** 个 | 同名模块冲突: **{len(u['duplicate_classes'])}** 组 | 跨模块重复方法: **{len(u['duplicate_methods'])}** 组 | 内容级重复函数体: **{len(dup_bodies)}** 组"
+            f"- {t('bin.hygiene.dup_utils_summary', 'Utility modules found: **{total}** | Same-name class conflicts: **{classes}** | Cross-module duplicate methods: **{methods}** | Duplicate function bodies: **{bodies}**', total=u['total_utils'], classes=len(u['duplicate_classes']), methods=len(u['duplicate_methods']), bodies=len(dup_bodies))}"
         )
         for dc in u["duplicate_classes"][:10]:
-            lines.append(f"  - ♻️ 同名工具 `{dc['class']}`: {', '.join(dc['files'])}")
+            lines.append(
+                f"  - ♻️ {t('bin.hygiene.dup_class_item', 'Same-name utility `{cls}`: {files}', cls=dc['class'], files=', '.join(dc['files']))}"
+            )
         for dm in u["duplicate_methods"][:15]:
-            lines.append(f"  - 🔁 重复方法 `{dm['method']}()`: 出现于 {', '.join(dm['files'])}")
+            lines.append(
+                f"  - 🔁 {t('bin.hygiene.dup_method_item', 'Duplicate method `{method}()`: found in {files}', method=dm['method'], files=', '.join(dm['files']))}"
+            )
         for db in dup_bodies[:15]:
             locs = ", ".join(f"`{o['file']}:{o['line_no']}` (`{o['name']}`)" for o in db["occurrences"][:4])
-            lines.append(f"  - 🧬 结构级重复函数体 [{db['lang']}]: {locs}")
+            lines.append(
+                f"  - 🧬 {t('bin.hygiene.dup_body_item', 'Structural duplicate body [{lang}]: {locs}', lang=db['lang'], locs=locs)}"
+            )
         lines.append("")
 
     if "styles" in results:
         s = results["styles"]
         if show_styles_empty or s.get("total_ui_files", 0) > 0:
-            lines.append("## 4. UI 样式与设计令牌巡检 (Style & Token Audit)")
+            lines.append(f"## 4. {t('bin.hygiene.sec_styles', 'UI Style & Design Token Audit')}")
             lines.append(
-                f"- 扫描 UI 文件: **{s['total_ui_files']}** 个 | 跨文件重复硬编码色值: **{len(s['repeated_colors'])}** 组 | 高密度内联样式文件: **{len(s['inline_style_files'])}** 个"
+                f"- {t('bin.hygiene.styles_summary', 'UI files scanned: **{total}** | Repeated hardcoded hex colors: **{colors}** | Inline-style heavy files: **{inline}**', total=s['total_ui_files'], colors=len(s['repeated_colors']), inline=len(s['inline_style_files']))}"
             )
             for rc in s["repeated_colors"][:10]:
-                lines.append(f"  - 🎨 硬编码色值 `{rc['color']}` 在 {rc['count']} 个文件重复出现: {', '.join(rc['files'][:5])}")
+                lines.append(
+                    f"  - 🎨 {t('bin.hygiene.repeated_color_item', 'Hardcoded color `{color}` repeated across {count} files: {files}', color=rc['color'], count=rc['count'], files=', '.join(rc['files'][:5]))}"
+                )
             for isf in s["inline_style_files"][:10]:
-                lines.append(f"  - 🧩 内联样式过多 `{isf['file']}` ({isf['occurrences']} 处 `style={{{{...}}}}`，建议收敛为共享组件/样式)")
+                lines.append(
+                    f"  - 🧩 {t('bin.hygiene.inline_style_item', 'Excessive inline styles in `{file}` ({count} `style={{{{...}}}}` occurrences; extract shared classes/components)', file=isf['file'], count=isf['occurrences'])}"
+                )
             lines.append("")
 
     if "churn" in results:
         c = results["churn"]
-        lines.append(f"## 5. 代码 Churn 热点分析 (近 {c.get('days', 30)} 天)")
+        lines.append(f"## 5. {t('bin.hygiene.sec_churn', 'Code Churn Hotspots (Last {days} Days)', days=c.get('days', 30))}")
         if not c.get("is_git_repo"):
-            lines.append(f"- ℹ️ {c.get('error', '非 Git 仓库')}")
+            lines.append(f"- ℹ️ {c.get('error') or t('bin.hygiene.not_git_repo', 'Not a Git repository')}")
         else:
             hs = c.get("hotspots", [])
             lines.append(
-                f"- 统计提交数: **{c['total_commits']}** 次 | 涉及文件: **{c['all_files_count']}** 个 | 高频返工热点: **{len(hs)}** 个"
+                f"- {t('bin.hygiene.churn_summary', 'Commits analyzed: **{commits}** | Files touched: **{files}** | High-rework hotspots: **{hotspots}**', commits=c['total_commits'], files=c['all_files_count'], hotspots=len(hs))}"
             )
             for item in hs[:15]:
                 lines.append(
-                    f"  - 🔥 `{item['file']}` ({item['commits']} 次提交, +{item['added']}/-{item['deleted']}, 返工比 {item['rework_ratio']})"
+                    f"  - 🔥 {t('bin.hygiene.churn_item', '`{file}` ({commits} commits, +{added}/-{deleted}, rework ratio {ratio})', file=item['file'], commits=item['commits'], added=item['added'], deleted=item['deleted'], ratio=item['rework_ratio'])}"
                 )
             if hs:
-                lines.append("  - 💡 建议将上述高频热点与历史事故文件的交集优先纳入 `.ai-guard/critical-paths.json`。")
+                lines.append(
+                    f"  - 💡 {t('bin.hygiene.churn_tip', 'Prioritize files overlapping these hotspots and past incidents for `.ai-guard/critical-paths.json`.')}"
+                )
         lines.append("")
 
     if "workspace" in results:
         w = results["workspace"]
         procs = w.get("processes", {})
         bl = w.get("branch_ledger", {})
-        lines.append("## 6. 工作区卫生与台账巡检 (Workspace Hygiene)")
+        lines.append(f"## 6. {t('bin.hygiene.sec_workspace', 'Workspace Hygiene & Ledgers')}")
         lines.append(
-            f"- 关联 Worktree: **{len(w.get('worktrees', []))}** 个 (待清理 **{len(w.get('cleanup_worktrees', []))}** 个) | "
-            f"游离构建/临时产物: **{len(w.get('stray_dirs', []))}** 目录 / **{len(w.get('stray_files', []))}** 文件 | "
-            f".gitignore 缺口: **{len(w.get('gitignore_gaps', []))}** 项 | "
-            f"本地测试进程: 存活 **{procs.get('alive_count', 0)}** / 陈旧 **{procs.get('stale_count', 0)}** / 死亡 **{procs.get('dead_count', 0)}**"
+            f"- {t('bin.hygiene.workspace_summary', 'Linked worktrees: **{worktrees}** (cleanup candidates: **{cleanup}**) | Stray build/temp artifacts: **{dirs}** dirs / **{files}** files | .gitignore gaps: **{gaps}** | Local test processes: alive **{alive}** / stale **{stale}** / dead **{dead}**', worktrees=len(w.get('worktrees', [])), cleanup=len(w.get('cleanup_worktrees', [])), dirs=len(w.get('stray_dirs', [])), files=len(w.get('stray_files', [])), gaps=len(w.get('gitignore_gaps', [])), alive=procs.get('alive_count', 0), stale=procs.get('stale_count', 0), dead=procs.get('dead_count', 0))}"
         )
         for wt in w.get("cleanup_worktrees", [])[:10]:
-            clean_txt = "干净可删" if wt.get("clean") else "有未提交改动"
+            clean_txt = (
+                t("bin.hygiene.wt_clean", "clean/removable")
+                if wt.get("clean")
+                else t("bin.hygiene.wt_dirty", "uncommitted changes")
+            )
             lines.append(
-                f"  - 🌿 待清理 Worktree `{wt['path']}` (`{wt['branch']}`, {clean_txt}) — {'; '.join(wt.get('reasons', []))}"
+                f"  - 🌿 {t('bin.hygiene.wt_cleanup_item', 'Cleanup candidate worktree `{path}` (`{branch}`, {state}) — {reasons}', path=wt['path'], branch=wt['branch'], state=clean_txt, reasons='; '.join(wt.get('reasons', [])))}"
             )
         for sd in w.get("stray_dirs", [])[:10]:
-            lines.append(f"  - 🗑️ 中间产物目录 `{sd}`")
+            lines.append(f"  - 🗑️ {t('bin.hygiene.stray_dir_item', 'Stray build/temp directory `{path}`', path=sd)}")
         for sf in w.get("stray_files", [])[:10]:
-            lines.append(f"  - 🗑️ 临时/转储产物 `{sf['path']}`")
+            lines.append(f"  - 🗑️ {t('bin.hygiene.stray_file_item', 'Stray temp/dump file `{path}`', path=sf['path'])}")
         if w.get("gitignore_gaps"):
-            lines.append(f"  - 🛡️ `.gitignore` 建议补充: {', '.join(f'`{g}`' for g in w['gitignore_gaps'])}")
+            gaps_str = ", ".join(f"`{g}`" for g in w["gitignore_gaps"])
+            lines.append(f"  - 🛡️ {t('bin.hygiene.gitignore_gaps_item', 'Recommended `.gitignore` additions: {gaps}', gaps=gaps_str)}")
         for se in bl.get("stale_entries", [])[:10]:
-            lines.append(f"  - 🔖 分支台账陈旧条目 `{se['branch']}`（本地分支已删，建议 `guard-ledger branch close --branch {se['branch']}`）")
+            lines.append(
+                f"  - 🔖 {t('bin.hygiene.stale_branch_item', 'Stale branch ledger entry `{branch}` (local branch deleted; run `guard-ledger branch close --branch {branch}`)', branch=se['branch'])}"
+            )
         for p in procs.get("processes", []):
             if not p.get("alive"):
-                lines.append(f"  - 💀 已死亡测试进程记录 `{p['id']}` (PID={p['pid']})，建议 `guard-ledger proc clean`")
+                lines.append(
+                    f"  - 💀 {t('bin.hygiene.dead_proc_item', 'Dead test process record `{id}` (PID={pid}); run `guard-ledger proc clean`', id=p['id'], pid=p['pid'])}"
+                )
             elif p.get("stale"):
-                lines.append(f"  - ⚠️ 陈旧测试进程 `{p['id']}` (PID={p['pid']}): {'; '.join(p.get('stale_reasons', []))}")
+                lines.append(
+                    f"  - ⚠️ {t('bin.hygiene.stale_proc_item', 'Stale test process `{id}` (PID={pid}): {reasons}', id=p['id'], pid=p['pid'], reasons='; '.join(p.get('stale_reasons', [])))}"
+                )
         lines.append("")
 
     return "\n".join(lines)
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=f"guard-hygiene v{VERSION} - 仓库熵增与长期可维护性巡检")
+    parser = argparse.ArgumentParser(description=f"guard-hygiene v{VERSION} - Repository entropy and maintainability inspector")
     parser.add_argument(
         "command",
         nargs="?",
         default="all",
         choices=["docs", "tests", "dup-utils", "styles", "churn", "workspace", "all", "init-repo"],
-        help="巡检维度或操作 (默认 all)",
+        help="Inspection scope or action (default: all)",
     )
-    parser.add_argument("--dir", type=str, default=".", help="待扫描目标仓库路径")
-    parser.add_argument("--stale-days", type=int, default=90, help="文档过期判断阈值天数 (默认 90)")
-    parser.add_argument("--stale-worktree-days", type=int, default=14, help="Worktree 长期未更新阈值天数 (默认 14)")
-    parser.add_argument("--bloat-lines", type=int, default=300, help="文档篇幅告警阈值行数 (默认 300)")
-    parser.add_argument("--map-max-lines", type=int, default=120, help="AGENTS.md/CLAUDE.md 地图上限行数 (默认 120)")
-    parser.add_argument("--days", type=int, default=30, help="churn 统计窗口天数 (默认 30)")
-    parser.add_argument("--min-commits", type=int, default=3, help="churn 热点最小提交次数阈值 (默认 3)")
-    parser.add_argument("--sync", action="store_true", help="配合 docs 使用: 根据代码规则表同步生成 rules/lessons-lint-mapping.md")
-    parser.add_argument("--check", action="store_true", help="配合 docs 使用: 校验生成文档块是否与代码一致，不一致返回非 0")
-    parser.add_argument("--module", type=str, default="", help="配合 init-repo 使用: 为指定子模块生成嵌套 AGENTS.md")
-    parser.add_argument("--with-plans", action="store_true", help="配合 init-repo 使用: 初始化 docs/plans/active & done 目录")
-    parser.add_argument("--with-review-md", action="store_true", help="配合 init-repo 使用: 生成精简仓库级 REVIEW.md 审查契约")
-    parser.add_argument("--with-progress", action="store_true", help="配合 init-repo 使用: 生成结构化 progress.json")
-    parser.add_argument("--archunit", action="store_true", help="配合 init-repo 使用: 生成 Java 8 兼容 ArchUnit JUnit 4 模板")
-    parser.add_argument("--ci-templates", action="store_true", help="配合 init-repo 使用: 生成 CI 兜底与 PIT/diff-cover 模板")
-    parser.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
-    parser.add_argument("--emit-infra-index", action="store_true", help="生成既有基建单一信息源 Markdown 索引")
-    parser.add_argument("--out", type=str, default="", help="输出文件路径 (配合 --emit-infra-index 或 init-repo 使用)")
+    parser.add_argument("--dir", type=str, default=".", help="Target repository path to scan")
+    parser.add_argument("--stale-days", type=int, default=90, help="Stale document threshold in days (default: 90)")
+    parser.add_argument("--stale-worktree-days", type=int, default=14, help="Stale worktree inactivity threshold in days (default: 14)")
+    parser.add_argument("--bloat-lines", type=int, default=300, help="Document bloat warning threshold in lines (default: 300)")
+    parser.add_argument("--map-max-lines", type=int, default=120, help="Maximum line budget for AGENTS.md/CLAUDE.md maps (default: 120)")
+    parser.add_argument("--days", type=int, default=30, help="Git churn lookback window in days (default: 30)")
+    parser.add_argument("--min-commits", type=int, default=3, help="Minimum commit count for churn hotspots (default: 3)")
+    parser.add_argument("--sync", action="store_true", help="With docs: sync rules/lessons-lint-mapping.md from code rule metadata")
+    parser.add_argument("--check", action="store_true", help="With docs: verify generated doc blocks match code metadata (exits non-zero on drift)")
+    parser.add_argument("--module", type=str, default="", help="With init-repo: generate a nested AGENTS.md for the given submodule")
+    parser.add_argument("--with-plans", action="store_true", help="With init-repo: scaffold docs/plans/active and docs/plans/done")
+    parser.add_argument("--with-review-md", action="store_true", help="With init-repo: generate a concise repository REVIEW.md contract")
+    parser.add_argument("--with-progress", action="store_true", help="With init-repo: generate structured progress.json")
+    parser.add_argument("--archunit", action="store_true", help="With init-repo: generate a Java 8 / JUnit 4 ArchUnit template")
+    parser.add_argument("--ci-templates", action="store_true", help="With init-repo: generate CI gate and PIT/diff-cover templates")
+    parser.add_argument("--json", action="store_true", help="Output result as JSON")
+    parser.add_argument("--emit-infra-index", action="store_true", help="Emit a Markdown index of existing utility infrastructure")
+    parser.add_argument("--out", type=str, default="", help="Output file path (with --emit-infra-index or init-repo)")
     args = parser.parse_args()
 
     target_dir = os.path.abspath(args.dir)
     if not os.path.isdir(target_dir):
-        print(f"Error: Directory not found: {target_dir}", file=sys.stderr)
+        print(
+            t("bin.hygiene.dir_not_found", "Error: Directory not found: {path}", path=target_dir),
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     if args.command == "docs" and (args.sync or args.check):
@@ -460,12 +507,17 @@ def main() -> None:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             if res["updated"]:
-                print(f"✅ 已从代码规则元数据同步生成: {', '.join(res['updated'])}")
+                print(
+                    f"✅ {t('bin.hygiene.docs_synced', 'Synced rule docs from code metadata: {files}', files=', '.join(res['updated']))}"
+                )
             elif res["ok"]:
-                print(f"✅ 规则文档与代码元数据完全一致 ({', '.join(res['checked_files']) or '无待检查文件'})")
+                checked = ", ".join(res["checked_files"]) or t("bin.hygiene.no_files_to_check", "no files to check")
+                print(
+                    f"✅ {t('bin.hygiene.docs_in_sync', 'Rule docs match code metadata ({files})', files=checked)}"
+                )
             else:
                 print(
-                    f"❌ 规则文档与代码不一致: {', '.join(res['out_of_sync'])}。请运行 `guard-hygiene docs --sync --dir {target_dir}`。",
+                    f"❌ {t('bin.hygiene.docs_out_of_sync', 'Rule docs out of sync with code: {files}. Run `guard-hygiene docs --sync --dir {dir}`.', files=', '.join(res['out_of_sync']), dir=target_dir)}",
                     file=sys.stderr,
                 )
         sys.exit(0 if res["ok"] else 1)

@@ -1,92 +1,92 @@
-# 线上事故教训与 Lint 自动化规则映射对照表 (v3.1 分包版)
+# Production Incident Lessons & Automated Lint Rule Mapping (v3.1 Pack Edition)
 
-> 本表按规则包严格区分 **团队独有 (`team`)**、**Java 语言专项 (`java`)** 与 **全语言核心 (`core`)**，覆盖静态阻断 (`ERROR`)、规范告警 (`WARN`) 与仓库体检巡检。
+> Strictly organized by rule pack: **Team-Specific (`team`)**, **Java Language Pack (`java`)**, and **All-Language Core (`core`)**, covering static blockers (`ERROR`), advisory warnings (`WARN`), and repository hygiene checks.
 
 ---
 
 <!-- GENERATED:rule-table -->
-### 一、 团队独有生产事故规则 (`team` 包: `guard_lib/packs/team/`)
+### 1. Team Production Incident Rules (`team` pack: `guard_lib/packs/team/`)
 
-| 事故编号 | 核心原因与历史表现 | 规则码 | 级别 | 生命周期 | 建议替换的架构与正确修复内容 |
+| Incident | Root Cause & Historical Impact | Rule ID | Severity | Stage | Recommended Architecture & Fix |
 | :--- | :--- | :--- | :---: | :---: | :--- |
-| **LSN-001** | 已发布 SOP 修改时间后，新增的 `updateDraft` 触发状态校验拒绝发布 | `LESSON-001-DRAFT-PUBLISH` | **ERROR** | `error` | 显式时间修改随原 publish 请求传入 `scheduleInput` 一次处理，禁止函数体内逆向调草稿 |
-| **LSN-002** | SMPP 回执在 Netty I/O 线程同步执行事务导致阻塞死锁 | `LESSON-002-NETTY-BLOCKING` | **ERROR** | `frozen` | 交给共享有界业务执行器；处理成功或可靠持久化交接后再回成功 ACK |
-| **LSN-003 / LSN-009** | 开户事务锁 company 行后同步调 Dubbo 超时雪崩；高频归账争抢数据库锁 | `LESSON-003-009-LOCK-BAN` | **ERROR** | `frozen` | 全场景禁用显式锁；读路径建有界本地缓存，写路径用版本 CAS / 唯一约束 / 异步消息 |
-| **LSN-003** | 事务内同步调用 Dubbo/HTTP 远程服务导致连接池耗尽与超时雪崩 | `LESSON-003-TX-RPC` | **WARN** | `warn` | 将跨服务 RPC 移出本地事务，事务提交后再异步通知下游 |
-| **LSN-004** | 本地自测误带 `-u`/`--upload` 触发远端静态资源上传 | `LESSON-004-BUILD-UPLOAD` | **ERROR** | `error` | 本地自测仅用纯本地入口，上传隔离到授权流水线 |
-| **LSN-005** | 回调将日期字符串写回或加减 8 小时破坏 epoch 毫秒契约 | `LESSON-005-TIMEZONE-OVERWRITE` | **ERROR** | `error` | 保持 `callRepeat.startTime/endTime` 毫秒数字契约，文本按 `timeMeta.zoneId` 解析一次 |
-| **LSN-006** | 以 `hasDialed` 豁免有效期校验导致过期实例被重拨 | `LESSON-006-STATE-GUARD` | **ERROR** | `error` | 首拨和重拨统一走严格 `isAfter` 边界校验 |
-| **LSN-007** | 全局意图复用地区多语合同且 `fil-PH`/`tl-PH` 异构冲突、逻辑层硬编码语种分支与词表 | `LESSON-007-LOCALE-GUARD` | **WARN** | `warn` | 复用当前环境已启用 ASR/配置语种枚举，走 `LocaleHelper` 别名映射；语种特化词表与阈值归拢到 `*Registry`/`*Config`/`*Spec` 并接入热更新 |
-| **LSN-008** | 旁路分支或错将 `release/*` 冲突反向合入/推送到功能分支导致漏发或污染 | `LESSON-008-BRANCH-GUARD` | **WARN** | `warn` | 核对 `tcsprod`/`sigprod` 基线并收敛回原需求分支；解发布冲突仅在 `release/*` 部署分支进行 |
-| **LSN-010** | 事务内串行跨库调用 `@DS` Mapper 导致连接污染报表不存在 | `LESSON-010-DS-TX-POLLUTION` | **ERROR** | `error` | 采样前校验 `!TransactionSynchronizationManager.isActualTransactionActive()`，活跃事务内跳过 |
-| **LSN-011** | 核心调度热路径无条件穿透执行多时区排程查询 | `LESSON-011-HOTPATH-GATE` | **ERROR** | `frozen` | 入口前置环境判定 (`sigprod` vs `tcsprod`) 与 Apollo 灰度开关 |
-| **LSN-012** | 业务类重复注入 `spring.profiles.active` 硬编码环境常量或直接调用原生 Apollo `ConfigService` 而不复用公共工具类 | `LESSON-012-ENV-UTIL-REUSE` | **WARN** | `warn` | 统一复用项目公共 `EnvUtil` / Apollo 配置工具类，严禁在业务类中多处复制环境判断或原生配置读取代码 |
-| **中间件** | 误引入开源版 `org.apache.rocketmq.client.*` | `LEGACY-013-ROCKETMQ-CLIENT-MIX` | **ERROR** | `error` | 统一接入阿里云商业版 `ons-client` 或 `MessageProducer` |
+| **LSN-001** | After editing schedule on a published SOP, an added `updateDraft` call triggered state validation and rejected publish | `LESSON-001-DRAFT-PUBLISH` | **ERROR** | `error` | Pass explicit schedule changes in `scheduleInput` on the publish request; never call draft endpoints from publish |
+| **LSN-002** | Synchronous DB transactions on Netty I/O threads for SMPP receipts caused thread blocking and deadlocks | `LESSON-002-NETTY-BLOCKING` | **ERROR** | `frozen` | Hand off to a shared bounded worker executor; send success ACK only after processing or durable handoff |
+| **LSN-003 / LSN-009** | Locking company rows before synchronous Dubbo calls caused timeout cascades; high-frequency billing contended on DB locks | `LESSON-003-009-LOCK-BAN` | **ERROR** | `frozen` | Ban explicit DB locks everywhere; use bounded local caches for reads and version CAS / unique keys / async messaging for writes |
+| **LSN-003** | Synchronous Dubbo/HTTP RPC inside `@Transactional` exhausted DB connection pools and caused timeout cascades | `LESSON-003-TX-RPC` | **WARN** | `warn` | Move cross-service RPC out of local transactions and notify downstream asynchronously after commit |
+| **LSN-004** | Local self-test accidentally passed `-u`/`--upload` and uploaded static assets to remote CDN/OSS | `LESSON-004-BUILD-UPLOAD` | **ERROR** | `error` | Use local-only build entrypoints for self-tests and isolate uploads in authorized release pipelines |
+| **LSN-005** | Callback overwrote epoch millis with formatted date strings or added/subtracted 8 hours | `LESSON-005-TIMEZONE-OVERWRITE` | **ERROR** | `error` | Preserve numeric epoch-millis contract on `callRepeat.startTime/endTime`; parse text once via `timeMeta.zoneId` |
+| **LSN-006** | Letting `hasDialed` bypass validity checks caused expired call instances to be redialed | `LESSON-006-STATE-GUARD` | **ERROR** | `error` | Enforce strict `isAfter` validity checks uniformly for both first calls and redials |
+| **LSN-007** | Global intent reused regional locale contracts with `fil-PH`/`tl-PH` mismatch and hardcoded locale branches/wordlists in logic classes | `LESSON-007-LOCALE-GUARD` | **WARN** | `warn` | Reuse active ASR/config locale enums via `LocaleHelper`; move language lexicons/thresholds into `*Registry`/`*Config`/`*Spec` with hot-reload |
+| **LSN-008** | Bypass branches or reverse-merging/pushing `release/*` conflicts into feature branches caused missed releases or branch pollution | `LESSON-008-BRANCH-GUARD` | **WARN** | `warn` | Verify `tcsprod`/`sigprod` baselines and converge onto the original feature branch; resolve release conflicts only on `release/*` |
+| **LSN-010** | Calling cross-DB `@DS` mappers inside an active transaction pinned the initial datasource connection and failed with missing table errors | `LESSON-010-DS-TX-POLLUTION` | **ERROR** | `error` | Guard sampling/cross-DB reads with `!TransactionSynchronizationManager.isActualTransactionActive()` and skip in active transactions |
+| **LSN-011** | Core scheduling hot path executed multi-timezone schedule queries unconditionally | `LESSON-011-HOTPATH-GATE` | **ERROR** | `frozen` | Gate entrypoints by deployment environment (`sigprod` vs `tcsprod`) and Apollo grayscale switch |
+| **LSN-012** | Business classes duplicated `spring.profiles.active` env checks or called raw Apollo `ConfigService` instead of reusing shared utilities | `LESSON-012-ENV-UTIL-REUSE` | **WARN** | `warn` | Reuse shared `EnvUtil` / Apollo config helpers rather than duplicating env checks or raw config reads in business classes |
+| **Middleware** | Imported open-source `org.apache.rocketmq.client.*` instead of Aliyun commercial ONS | `LEGACY-013-ROCKETMQ-CLIENT-MIX` | **ERROR** | `error` | Use Aliyun commercial `ons-client` or shared `MessageProducer` |
 
 ---
 
-### 二、 Java 语言专项规则 (`java` 包: `guard_lib/packs/languages/java/legacy_rules.py`)
+### 2. Java Language Stack Rules (`java` pack: `guard_lib/packs/languages/java/legacy_rules.py`)
 
-| 规则编码 | 级别 | 生命周期 | 拦截对象 | 修复建议 |
+| Rule ID | Severity | Stage | Target Pattern | Fix Guidance |
 | :--- | :---: | :---: | :--- | :--- |
-| `LEGACY-001-SYNTAX` | **ERROR** | `frozen` | `var`, `List/Set/Map.of`, `.toList()`, `.isBlank()`, `record`, `"""`, Java 9+ API | 降级为 Java 8 兼容语法与 `StringUtils.isBlank` |
-| `LEGACY-002-JAKARTA` | **ERROR** | `frozen` | `import jakarta.*`, `<groupId>jakarta.*` | 替换为 `javax.*` |
-| `LEGACY-003-JUNIT5` | **ERROR** | `error` | `org.junit.jupiter.*`, `org.powermock.*`, `junit-jupiter` | 纯 JUnit 4 + Mockito 2 |
-| `LEGACY-004-DUBBO` | **ERROR** | `frozen` | `@DubboReference`, `@DubboService` | Dubbo 2.7.3 原生 `@Reference` / `@Service` |
-| `LEGACY-005-SQL-INJECTION` | **ERROR** | `frozen` | MyBatis XML statement `${var}`（放行 `${ew.*}` 与 `<sql>`） | 使用 `#{var}` |
-| `LEGACY-006-MP-SAFETY` | **ERROR** | `error` | MyBatis-Plus `apply()` / `last()` 字符串 `+` 拼接 | 占位符传参或标准 QueryWrapper |
-| `LEGACY-007-REDIS` | **ERROR** | `error` | Redis `keys("*")` 模糊匹配 | 精确 Key 或 `SCAN` |
-| `LEGACY-008-DATEFORMAT` | **ERROR** | `error` | `static SimpleDateFormat` | `DateTimeFormatter` 或 `ThreadLocal` |
-| `LEGACY-009-TEST-RUNNER` | **ERROR** | `error` | `@ExtendWith(SpringExtension.class)` | `@RunWith(SpringRunner.class)` |
-| `LEGACY-010-DYNAMIC-PROPERTY` | **ERROR** | `error` | `@DynamicPropertySource` | `ApplicationContextInitializer` + `TestPropertyValues` |
-| `LEGACY-011-MP-INTERCEPTOR` | **ERROR** | `error` | `MybatisPlusInterceptor`, `PaginationInnerInterceptor` | `PaginationInterceptor` |
-| `LEGACY-012-DUBBO-ALIBABA-MIX` | **ERROR** | `error` | `import com.alibaba.dubbo.*` | `org.apache.dubbo.*` |
-| `LEGACY-014-SELECT-STAR` | **WARN** | `warn` | `SELECT * FROM` | 显式指定查询列名 |
-| `LEGACY-015-TX-ISOLATION` | **ERROR** | `frozen` | `@Transactional(isolation = ...)` | 全场景严禁设置隔离级别（不可抑制） |
-| `LEGACY-015-TX-ROLLBACK` | **WARN** | `warn` | 滥用 `readOnly=true`、`propagation=`、缺 `rollbackFor` | 精简事务，必须加写事务时显式 `rollbackFor = Exception.class` |
-| `LEGACY-016-REDIS-TTL` | **WARN** | `warn` | `opsForValue().set(k, v)` / `jedis.set(k, v)` 缺 TTL | 显式设置过期时间 |
-| `LEGACY-017-DUBBO-TIMEOUT` | **WARN** | `warn` | `@Reference` 缺少 `timeout` / `retries` | 显式声明超时与重试次数 |
-| `LEGACY-018-APOLLO-CONFIG` | **ERROR** | `error` | 构造器/方法形参 `@Value` 注入（`@Bean` 除外） | 改用成员变量字段 `@Value` |
-| `LEGACY-019-PUBSUB-OVERENGINEER` | **WARN** | `warn` | 低频配置引入 `RedisMessageListenerContainer` / Redis `MessageListener` | 本地缓存短 TTL (1~5 分钟) 自然失效 |
+| `LEGACY-001-SYNTAX` | **ERROR** | `frozen` | `var`, `List/Set/Map.of`, `.toList()`, `.isBlank()`, `record`, `"""`, Java 9+ APIs | Use Java 8 compatible syntax and `StringUtils.isBlank` |
+| `LEGACY-002-JAKARTA` | **ERROR** | `frozen` | `import jakarta.*`, `<groupId>jakarta.*` | Replace with `javax.*` |
+| `LEGACY-003-JUNIT5` | **ERROR** | `error` | `org.junit.jupiter.*`, `org.powermock.*`, `junit-jupiter` | Use pure JUnit 4 + Mockito 2 |
+| `LEGACY-004-DUBBO` | **ERROR** | `frozen` | `@DubboReference`, `@DubboService` | Use native Dubbo 2.7.3 `@Reference` / `@Service` |
+| `LEGACY-005-SQL-INJECTION` | **ERROR** | `frozen` | MyBatis XML statement `${var}` (allows `${ew.*}` and `<sql>`) | Use `#{var}` |
+| `LEGACY-006-MP-SAFETY` | **ERROR** | `error` | String `+` concatenation inside MyBatis-Plus `apply()` / `last()` | Use indexed placeholders or standard `QueryWrapper` |
+| `LEGACY-007-REDIS` | **ERROR** | `error` | Wildcard Redis `keys("*")` calls | Use exact keys or `SCAN` |
+| `LEGACY-008-DATEFORMAT` | **ERROR** | `error` | `static SimpleDateFormat` | Use `DateTimeFormatter` or `ThreadLocal` |
+| `LEGACY-009-TEST-RUNNER` | **ERROR** | `error` | `@ExtendWith(SpringExtension.class)` | Use `@RunWith(SpringRunner.class)` |
+| `LEGACY-010-DYNAMIC-PROPERTY` | **ERROR** | `error` | `@DynamicPropertySource` | Use `ApplicationContextInitializer` + `TestPropertyValues` |
+| `LEGACY-011-MP-INTERCEPTOR` | **ERROR** | `error` | `MybatisPlusInterceptor`, `PaginationInnerInterceptor` | Use `PaginationInterceptor` |
+| `LEGACY-012-DUBBO-ALIBABA-MIX` | **ERROR** | `error` | `import com.alibaba.dubbo.*` | Use `org.apache.dubbo.*` |
+| `LEGACY-014-SELECT-STAR` | **WARN** | `warn` | `SELECT * FROM` | Specify query columns explicitly |
+| `LEGACY-015-TX-ISOLATION` | **ERROR** | `frozen` | `@Transactional(isolation = ...)` | Never specify isolation level anywhere (unsuppressible) |
+| `LEGACY-015-TX-ROLLBACK` | **WARN** | `warn` | Misused `readOnly=true`, `propagation=`, or missing `rollbackFor` | Keep transactions minimal; declare `rollbackFor = Exception.class` on required write transactions |
+| `LEGACY-016-REDIS-TTL` | **WARN** | `warn` | `opsForValue().set(k, v)` / `jedis.set(k, v)` missing TTL | Always specify expiration TTL |
+| `LEGACY-017-DUBBO-TIMEOUT` | **WARN** | `warn` | `@Reference` missing `timeout` / `retries` | Explicitly declare timeout and retries |
+| `LEGACY-018-APOLLO-CONFIG` | **ERROR** | `error` | Constructor/method parameter `@Value` injection (excluding `@Bean`) | Use field-level `@Value` injection |
+| `LEGACY-019-PUBSUB-OVERENGINEER` | **WARN** | `warn` | `RedisMessageListenerContainer` / Redis `MessageListener` for low-frequency config | Use short-TTL (1-5 min) local cache expiration |
 
 ---
 
-### 三、 全语言 AI 代码腐化与质量治具规则 (`core` 包: `guard_lib/packs/core/ai_hygiene_rules.py`)
+### 3. All-Language AI Code Hygiene Rules (`core` pack: `guard_lib/packs/core/ai_hygiene_rules.py`)
 
-| 规则编码 | 级别 | 生命周期 | 拦截对象 | 修复建议 |
+| Rule ID | Severity | Stage | Target Pattern | Fix Guidance |
 | :--- | :---: | :---: | :--- | :--- |
-| `AI-HYGIENE-001-TRIVIAL-TEST` | **WARN** | `warn` | 无断言、恒等断言、POJO Getter/Setter/DTO、纯 Mock 自证、单类超量薄弱单测 | 仅覆盖核心业务逻辑方法，清理机械铺量与无意义单测（核心算法高断言密度测试类免误报） |
-| `AI-HYGIENE-002-REDUNDANT-FALLBACK` | **WARN** | `warn` | 空 `catch` 块及单文件 `>= 3` 处 `fallback` 堆积 | 清理废弃旧分支，禁止空 `catch` |
-| `AI-HYGIENE-003-HARDCODE-ENV` | **WARN** | `warn` | Java/TS/JS 业务代码中硬编码内网 IP 或环境域名 URL | 收口至 Apollo 或环境配置 |
-| `AI-HYGIENE-004-NEW-DEPENDENCY` | **WARN** | `warn` | `pom.xml` / `package.json` 新增依赖（不随 `--strict` 阻断） | 核查是否可复用既有基建与开源协议 |
-| `AI-HYGIENE-004-COPYLEFT-LICENSE` | **WARN** | `warn` | 显式 `GPL`/`AGPL`/`LGPL` 协议标识 | 优先选用 MIT / Apache-2.0 替代库 |
-| `AI-HYGIENE-005-PROTECT-TESTS` | **WARN** | `warn` | 裸 `@Ignore`/`@Disabled`、`Assume.assumeTrue(false)`、`return;`、注释 `// @Test` | 修复测试本体，严禁制造“假绿” |
-| `AI-HYGIENE-006-COMMENTED-CODE` | **WARN** | `experimental` | 连续 ≥3 行疑似被注释掉的代码块（含分号/花括号/控制流语句） | 删除废弃注释代码块（依赖 Git 历史回溯而非保留大段注释代码） |
-| `AI-HYGIENE-007-DUPLICATE-VARIANT` | **WARN** | `experimental` | 新增 `*V2`/`*New`/`*Copy`/`*Old`/`*Bak` 副本类或方法且原版仍存在 | 直接在原类/原方法演进或重构替换，禁止平行保留多套副本实现 |
-| `AI-HYGIENE-008-STUB-PLACEHOLDER` | **WARN** | `experimental` | 非测试代码中的 `not implemented` 异常空壳或 `TODO implement` / `placeholder` 占位注释 | 补齐真实实现，分期交付范围在方案中显式列出并移除占位代码 |
+| `AI-HYGIENE-001-TRIVIAL-TEST` | **WARN** | `warn` | Assertion-free, tautological, POJO getter/setter/DTO, mock-self, or bloated thin unit tests | Cover only core business logic methods and remove mechanical boilerplate tests (high-assertion algorithm tests exempted) |
+| `AI-HYGIENE-002-REDUNDANT-FALLBACK` | **WARN** | `warn` | Empty `catch` blocks and `>= 3` `fallback` symbols in a single file | Remove obsolete fallback branches and forbid empty `catch` |
+| `AI-HYGIENE-003-HARDCODE-ENV` | **WARN** | `warn` | Hardcoded private IPs or environment URLs in Java/TS/JS business code | Move to Apollo or environment configuration |
+| `AI-HYGIENE-004-NEW-DEPENDENCY` | **WARN** | `warn` | New dependency in `pom.xml` / `package.json` (does not block under `--strict`) | Verify reuse of existing libraries and check OSS license compatibility |
+| `AI-HYGIENE-004-COPYLEFT-LICENSE` | **WARN** | `warn` | Explicit `GPL`/`AGPL`/`LGPL` license markers | Prefer MIT / Apache-2.0 alternatives |
+| `AI-HYGIENE-005-PROTECT-TESTS` | **WARN** | `warn` | Bare `@Ignore`/`@Disabled`, `Assume.assumeTrue(false)`, leading `return;`, commented `// @Test` | Fix the underlying test; never create fake-green builds |
+| `AI-HYGIENE-006-COMMENTED-CODE` | **WARN** | `experimental` | >= 3 consecutive lines of commented-out code (semicolons/braces/control flow) | Delete dead commented code blocks and rely on Git history |
+| `AI-HYGIENE-007-DUPLICATE-VARIANT` | **WARN** | `experimental` | New `*V2`/`*New`/`*Copy`/`*Old`/`*Bak` variant class or method while original still exists | Evolve or refactor the original class/method in place instead of keeping parallel copies |
+| `AI-HYGIENE-008-STUB-PLACEHOLDER` | **WARN** | `experimental` | `not implemented` stub throws or `TODO implement` / `placeholder` comments in non-test code | Complete real implementation or list deferred scope explicitly and remove placeholders |
 
 ---
 
-### 四、 高置信度静态安全审查规则 (`core` + `java` 包: `security_rules.py`)
+### 4. High-Confidence Static Security Rules (`core` + `java` packs: `security_rules.py`)
 
-| 规则编码 | 归属包 | 级别 | 生命周期 | 拦截对象 | 修复建议 |
+| Rule ID | Pack | Severity | Stage | Target Pattern | Fix Guidance |
 | :--- | :---: | :---: | :---: | :--- | :--- |
-| `SECURITY-001-HARDCODED-SECRET` | `core` | **ERROR** | `error` | 业务代码/配置中硬编码云 AK/SK、API Token、私钥内容或明文密钥字面量 | 移除明文凭据并轮换，统一通过 Apollo 加密配置 / KMS / 环境变量注入 |
-| `SECURITY-002-UNSAFE-DESERIALIZATION` | `java` | **WARN** | `warn` | 非测试 Java 代码使用 `ObjectInputStream` / `XMLDecoder` 或开启 Fastjson 全局 `setAutoTypeSupport(true)` | 改用显式类型 JSON 反序列化，禁止开启全局 autoType |
-| `SECURITY-003-SPEL-INJECTION` | `java` | **WARN** | `warn` | `SpelExpressionParser` / `parseExpression` 搭配 `StandardEvaluationContext` 存在表达式注入风险 | 替换为 `SimpleEvaluationContext.forReadOnlyDataBinding()` 并禁止拼接不可信输入 |
+| `SECURITY-001-HARDCODED-SECRET` | `core` | **ERROR** | `error` | Hardcoded cloud AK/SK, API tokens, private keys, or plaintext secret literals in code/config | Remove and rotate leaked secrets; inject via encrypted Apollo config, KMS, or env vars |
+| `SECURITY-002-UNSAFE-DESERIALIZATION` | `java` | **WARN** | `warn` | `ObjectInputStream` / `XMLDecoder` or Fastjson global `setAutoTypeSupport(true)` in non-test Java code | Use explicitly typed JSON deserialization and never enable global autoType |
+| `SECURITY-003-SPEL-INJECTION` | `java` | **WARN** | `warn` | `SpelExpressionParser` / `parseExpression` paired with `StandardEvaluationContext` enables expression injection | Use `SimpleEvaluationContext.forReadOnlyDataBinding()` and never pass untrusted input |
 
 ---
 
-### 五、 编辑期 & 提交前架构与热路径设计信号 (`guard_lib/hygiene/design_signals.py`)
+### 5. Edit-Time & Pre-Commit Architecture & Hot-Path Design Signals (`guard_lib/hygiene/design_signals.py`)
 
-> 仅针对 Diff 新增/修改行生效（`severity=WARN`，`strict_upgrade=False`，支持 `// guard:ignore <SIGNAL_ID> <原因>`），自动接入 `guard-agent-hook PostToolUse`、`ai-guard --staged` 与 `guard-review diff/packet`。
+> Applied only to added/modified diff lines (`severity=WARN`, `strict_upgrade=False`, suppressible via `// guard:ignore <SIGNAL_ID> <reason>`), automatically wired into `guard-agent-hook PostToolUse`, `ai-guard --staged`, and `guard-review diff/packet`.
 
-| 信号编码 | 级别 | 检测对象 | 修复建议 |
+| Signal ID | Severity | Target Pattern | Fix Guidance |
 | :--- | :---: | :--- | :--- |
-| `DESIGN-001-LAYER-LEAK` | **WARN** | 逻辑类（非 `*Registry`/`*Config`/`*Spec`/`*Helper`/`*Test`）新增 BCP-47 语种分支或硬编码多语词表/阈值常量 | 数据下沉至同包 `*Registry`/`*Config`/`*Spec` 并支持热更新与独立降级 |
-| `DESIGN-002-LEGACY-BYPASS` | **WARN** | Diff 将既有方法调用包裹进新增 `if (...)` 旁路块，或在既有大型类中新增 `private boolean last*/*Authoritative/*Handled` 跨方法隐式标志 | 放行路径保持历史主链路零改动、零状态污染；决策通过显式返回值传递 |
-| `DESIGN-003-HOTPATH-COST` | **WARN** | 同一文件重复 `Normalizer.normalize(...)`、将重计算提到廉价 `TOO_LONG`/长度早退之前，或将正则/Key匹配放在廉价环境/开关短路判定之前 | 保持 O(1) 长度/空值/开关早退在前（如 `isSigEnabled() && isTargetKey(k)`），命中分支后按需延迟计算并复用规范化结果 |
-| `DESIGN-004-NULL-FAILOPEN` | **WARN** | `*Decider`/`*Guard`/`*Filter`/`*Processor`/`*Gate` 中新增 `if (x != null && (<范围>)) { return false; }`（`x == null` 穿透执行） | 若契约要求不确定时 fail-open 放行，改为 `if (x == null || ...)` |
-| `DESIGN-005-UNUSED-PRIVATE` | **WARN** | Diff 新增的 `private` 方法在当前文件内无任何调用点（排除框架反射注解与序列化钩子） | 确认是否遗漏接入调用，或删除无引用的私有死代码 |
-| `DESIGN-006-INDENT-NOISE` | **WARN** | Diff 中存在 ≥3 行无代码块层级变化的纯缩进/空白噪音改动 | 遵守最小 Diff 原则，还原无关行的缩进/格式化变更以降低人工 Review 风险 |
+| `DESIGN-001-LAYER-LEAK` | **WARN** | Logic class (non-`*Registry`/`*Config`/`*Spec`/`*Helper`/`*Test`) adds BCP-47 locale branches or hardcoded multilingual wordlists/thresholds | Move data into same-package `*Registry`/`*Config`/`*Spec` with hot-reload and independent fallback |
+| `DESIGN-002-LEGACY-BYPASS` | **WARN** | Diff wraps an existing call inside a new `if (...)` bypass block or adds `private boolean last*/*Authoritative/*Handled` cross-method state flags | Keep pass-through paths state-free with zero legacy main-path changes; pass decisions via explicit return values |
+| `DESIGN-003-HOTPATH-COST` | **WARN** | Duplicate `Normalizer.normalize(...)`, heavy work hoisted before cheap `TOO_LONG`/length early-exits, or regex/key checks placed before cheap env/switch gates | Keep O(1) length/null/switch early-exits first (e.g. `isSigEnabled() && isTargetKey(k)`), compute lazily, and reuse normalized results |
+| `DESIGN-004-NULL-FAILOPEN` | **WARN** | `*Decider`/`*Guard`/`*Filter`/`*Processor`/`*Gate` adds `if (x != null && (<range>)) { return false; }` (letting `x == null` fall through) | When the contract requires fail-open on uncertain values, write `if (x == null || ...)` |
+| `DESIGN-005-UNUSED-PRIVATE` | **WARN** | Newly added `private` method has zero call sites in the file (excluding reflection annotations and serialization hooks) | Wire up the missing call site or delete the dead private method |
+| `DESIGN-006-INDENT-NOISE` | **WARN** | Diff contains >= 3 lines of pure indentation/whitespace churn without structural nesting changes | Follow minimal-diff discipline and revert unrelated formatting churn to reduce review noise |
 <!-- /GENERATED -->

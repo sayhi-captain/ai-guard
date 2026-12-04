@@ -1,27 +1,28 @@
-# AI Local Guard (v3.1) — 仓库 AGENTS 地图
+# AI Local Guard (v3.1) — Repository AGENTS Map
 
-> 仅作项目导航索引（≤ 120 行），详细规则见 [rules/AGENTS-SYSTEM-PROMPT.md](rules/AGENTS-SYSTEM-PROMPT.md)。
+> Navigation index only (≤ 120 lines). Full rules live in [rules/AGENTS-SYSTEM-PROMPT.md](rules/AGENTS-SYSTEM-PROMPT.md).
 
-## 1. 技术栈与目录结构
-- **运行基座**: Python 3.7+（标准库零第三方依赖）+ Bash 3.2+（兼容 macOS/Linux）+ Git Hooks (`core.hooksPath`)
-- **核心引擎**: `guard_lib/core/`（扫描器、多语言栈探测 `stack_detector`、分词屏蔽、Git 适配、环境诊断 `doctor`、结构化审计与分析）
-- **三层规则分包**:
-  - `guard_lib/packs/core/`（全语言核心: AI 代码质量 `AI-HYGIENE-001~008` + 通用静态安全 `SECURITY-001`）
-  - `guard_lib/packs/languages/java/`（Java 语言专项包 `java`: Java 8 语法/中间件 `LEGACY-*` + Java 安全 `SECURITY-002~003`，预留多语言扩展位）
-  - `guard_lib/packs/team/`（团队独有: 阿里云 ONS + `LSN-001~012` 线上事故防线）
-- **治具与审查**: `guard_lib/hygiene/`（文档巡检、测试瘦身/防删测试、重复工具、UI 样式、Diff 审查与轻重轨、冻结路径、验证熔断、分支/进程台账、工作区卫生、发版门禁）
-- **提问习惯归集**: `guard_lib/prompts/`（Antigravity + Codex 用户提问离线同步、脱敏、90 天保留与习惯分析包）
-- **本机治理驾驶舱**: `guard_lib/ui_server/` + `ui/`（纯 stdlib 本地回环 HTTP 服务 + 零构建原生 ESM 前端，Token + Host/Origin 鉴权）
-- **可执行入口 (`bin/`)**: `ai-guard` · `guard-agent-hook` · `agent-verify` · `guard-hygiene` · `guard-audit` · `guard-prompts` · `guard-review` · `guard-release` · `guard-ledger` · `guard-ui`
-- **全局垫片**: `hooks/`（11 个 Git hook 垫片，支持 worktree 与链式调用仓库本地 hook）
+## 1. Tech Stack & Directory Layout
+- **Runtime**: Python 3.7+ (stdlib only, zero third-party deps) + Bash 3.2+ (macOS/Linux) + Git Hooks (`core.hooksPath`)
+- **Core Engine**: `guard_lib/core/` (scanner, multi-language `stack_detector`, tokenizer masking, Git adapter, `doctor`, structured audit analytics, locale-aware `i18n`)
+- **Three-Tier Rule Packs**:
+  - `guard_lib/packs/core/` (all-language core: AI code quality `AI-HYGIENE-001~008` + generic static security `SECURITY-001`)
+  - `guard_lib/packs/languages/java/` (Java pack `java`: Java 8 legacy/middleware `LEGACY-*` + Java security `SECURITY-002~003`)
+  - `guard_lib/packs/team/` (team-specific: Alibaba Cloud ONS + `LSN-001~012` production incident guardrails)
+- **Hygiene & Review**: `guard_lib/hygiene/` (doc gardener, test slimmer/regression guard, dup-utils, UI styles, diff review & light/deep profiles, frozen paths, verify breaker, branch/process ledgers, workspace hygiene, release gate)
+- **Prompt Mining**: `guard_lib/prompts/` (offline Antigravity + Codex user prompt sync, secret redaction, 90-day retention, habit analysis packet)
+- **Local Governance UI**: `guard_lib/ui_server/` + `ui/` (stdlib loopback HTTP server + zero-build native ESM frontend, Token + Host/Origin auth, locale-aware)
+- **CLI Entrypoints (`bin/`)**: `ai-guard` · `guard-agent-hook` · `agent-verify` · `guard-hygiene` · `guard-audit` · `guard-prompts` · `guard-review` · `guard-release` · `guard-ledger` · `guard-ui`
+- **Global Git Shims**: `hooks/` (11 Git hook shims supporting worktrees and chaining repo-local hooks)
 
-## 2. 开发与验证入口
-- **全量自检套件**: `./tests/run-tests.sh`（改动规则、引擎或 Hook 后必须全量跑通）
-- **环境诊断**: `./bin/ai-guard doctor`
-- **仓库体检**: `./bin/guard-hygiene all --dir .`
-- **安装 / 激活 AI Agent 护栏**: `./install.sh --setup-agents --verify-gate error`
+## 2. Development & Verification Commands
+- **Full Regression Suite**: `./tests/run-tests.sh` (mandatory after modifying rules, engine, or hooks)
+- **Environment Diagnostics**: `./bin/ai-guard doctor`
+- **Repository Health Check**: `./bin/guard-hygiene all --dir .`
+- **Install / Activate Agent Guardrails**: `./install.sh --setup-agents --verify-gate error`
 
-## 3. 修改红线
-- 严禁降低 `LESSON-003-009-LOCK-BAN` 与 `LEGACY-015-TX-ISOLATION` 的不可抑制约束。
-- 严禁在非 TTY 环境下允许 `SKIP_GUARD=1` 逃逸；Antigravity Hook 必须保持 stdout 仅输出合法 JSON 且 Safe Mode 兜底放行。
-- 新增或修改任何规则后，必须在 `tests/run-tests.sh` 中同时补充反例拦截与正例放行测试，并同步更新 `rules/lessons-lint-mapping.md`。
+## 3. Non-Negotiable Modification Redlines
+- Never weaken the non-suppressible enforcement of `LESSON-003-009-LOCK-BAN` or `LEGACY-015-TX-ISOLATION`.
+- Never allow `SKIP_GUARD=1` bypass in non-TTY environments; Antigravity hooks must keep stdout strictly valid JSON with Safe Mode fail-open fallback.
+- After adding or modifying any rule, add both negative (blocked) and positive (allowed) tests in `tests/run-tests.sh` and sync `rules/lessons-lint-mapping.md` via `./bin/guard-hygiene docs --sync --dir .`.
+- Keep core source code, rules, docs, and AI-facing messages in concise English; render final human-facing CLI/UI/hook outputs in the local machine's language via `guard_lib/core/i18n.py` (`AI_GUARD_LANG` overrides).

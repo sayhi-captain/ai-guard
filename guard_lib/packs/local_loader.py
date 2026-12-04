@@ -103,7 +103,7 @@ def load_repo_local_rules(repo_path: Optional[str]) -> List[Dict[str, Any]]:
                 "file_types": [str(ft) for ft in rr["file_types"]],
                 "exclude_files": [str(ef) for ef in rr.get("exclude_files", [])],
                 "patterns": [(str(p[0]), str(p[1])) for p in rr["patterns"]],
-                "fix": str(rr.get("fix", "请按仓库本地规则修复。")),
+                "fix": str(rr.get("fix", "Fix according to repository-local rules.")),
                 "owner": str(rr.get("owner", "repo-local")),
                 "stage": str(rr.get("stage", "experimental")),
                 "created_at": str(rr.get("created_at", "")),

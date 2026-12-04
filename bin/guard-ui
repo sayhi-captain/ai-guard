@@ -17,29 +17,30 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from guard_lib import VERSION
+from guard_lib.core.i18n import t
 from guard_lib.ui_server.server import create_server
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description=f"guard-ui v{VERSION} - 本地 AI 研发治理驾驶舱 (仅监听 127.0.0.1)"
+        description=f"guard-ui v{VERSION} - Local AI engineering governance console (127.0.0.1 loopback only)"
     )
     parser.add_argument(
         "--port",
         type=int,
         default=None,
-        help="监听端口 (默认 17890，冲突时自动顺延；传 0 自动分配随机空闲端口)",
+        help="Listen port (default 17890; auto-increments on conflict; pass 0 for a random free port)",
     )
     parser.add_argument(
         "--repo",
         type=str,
         default="",
-        help="可选：预设关注的目标仓库路径",
+        help="Optional target repository path to preselect",
     )
     parser.add_argument(
         "--no-open",
         action="store_true",
-        help="启动后不自动打开系统浏览器",
+        help="Do not automatically open the system browser on startup",
     )
     args = parser.parse_args()
 
@@ -54,7 +55,10 @@ def main() -> None:
             initial_repo=initial_repo,
         )
     except OSError as exc:
-        print(f"❌ [guard-ui] 无法监听 127.0.0.1:{requested_port} ({exc})", file=sys.stderr)
+        print(
+            f"❌ {t('bin.ui.listen_error', '[guard-ui] Unable to listen on 127.0.0.1:{port} ({exc})', port=requested_port, exc=exc)}",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     url = f"http://127.0.0.1:{bound_port}/#token={token}"
@@ -65,12 +69,12 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _handle_signal)
 
     print("======================================================================")
-    print(f"  🛡️  AI Local Guard Governance Console (v{VERSION})")
+    print(f"  🛡️  {t('bin.ui.banner_title', 'AI Local Guard Governance Console (v{version})', version=VERSION)}")
     print("======================================================================")
-    print(f"  监听地址: http://127.0.0.1:{bound_port} (仅限本机回环访问)")
-    print(f"  访问链接: {url}")
-    print(f"  会话令牌: {token}")
-    print("  按 Ctrl+C 停止服务。")
+    print(f"  {t('bin.ui.listen_addr', 'Listen Address: http://127.0.0.1:{port} (loopback only)', port=bound_port)}")
+    print(f"  {t('bin.ui.access_url', 'Access URL: {url}', url=url)}")
+    print(f"  {t('bin.ui.token_line', 'Session Token: {token}', token=token)}")
+    print(f"  {t('bin.ui.stop_hint', 'Press Ctrl+C to stop the server.')}")
     print("======================================================================", flush=True)
 
     if not args.no_open:
@@ -84,7 +88,7 @@ def main() -> None:
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n👋 [guard-ui] 服务已停止。", flush=True)
+        print(f"\n👋 {t('bin.ui.stopped', '[guard-ui] Server stopped.')}", flush=True)
     finally:
         server.server_close()
 

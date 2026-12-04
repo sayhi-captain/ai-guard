@@ -1,12 +1,54 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# post-checkout 转发垫片 + 分支台账自动登记 (防止全局 core.hooksPath 遮蔽本地仓库自身 hooks，支持 Git LFS 与 worktrees)
+# post-checkout forwarding shim + automatic branch ledger registration
+# (prevents global core.hooksPath from shadowing repository-local hooks;
+# supports Git LFS and worktrees)
 # ==============================================================================
+
+_AI_GUARD_IS_ZH_CACHE=""
+_ai_guard_is_zh() {
+    if [ -n "$_AI_GUARD_IS_ZH_CACHE" ]; then
+        [ "$_AI_GUARD_IS_ZH_CACHE" = "1" ]
+        return
+    fi
+    local lang="" v=""
+    if [ -n "${AI_GUARD_LANG:-}" ]; then
+        case "$AI_GUARD_LANG" in
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            [eE][nN]*) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    fi
+    for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+        case "$v" in
+            ""|C|POSIX|C.UTF-8|C.utf8|C.utf-8|POSIX.UTF-8|POSIX.utf8|POSIX.utf-8) continue ;;
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            *) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    done
+    if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+        lang="$(defaults read -g AppleLanguages 2>/dev/null | head -n 3)"
+        case "$lang" in
+            *\"[zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+        esac
+    fi
+    _AI_GUARD_IS_ZH_CACHE="0"
+    return 1
+}
+
+_ai_guard_msg() {
+    if _ai_guard_is_zh; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 HOOK_NAME="$(basename "$0")"
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LEDGER_BIN="$HOOK_DIR/../bin/guard-ledger"
 
-# 自动登记新切换的分支意图/母分支/基线 SHA (仅分支切换 $3=1 时触发，静默失败不阻塞 checkout)
+# Auto-register newly checked-out branch intent, base branch, and baseline SHA
+# (triggers only on branch checkout when $3=1; fails silently to never block checkout)
 if [ "${AI_GUARD_NO_LEDGER:-0}" != "1" ] && [ "${3:-0}" = "1" ] && [ -x "$LEDGER_BIN" ]; then
     "$LEDGER_BIN" branch hook-checkout "${1:-}" "${2:-}" "${3:-0}" >/dev/null 2>&1 || true
 fi

@@ -274,7 +274,7 @@ class TestReviewPolicyAndConvergence(unittest.TestCase):
             self.assertIn("Stage 2:", code_pkt)
             self.assertIn("Never break billing ledger", code_pkt)
             self.assertIn("No Important Issues Found", code_pkt)
-            self.assertIn("高危安全专项核查", code_pkt)
+            self.assertIn("Deep Security Audit", code_pkt)
 
             pr_pkt = render_review_packet("pr-summary", tmp, diff_analysis=analysis, issue="手工验证通过")
             self.assertIn("## Testing", pr_pkt)

@@ -202,7 +202,7 @@ def analyze_file_diff_design_signals(
     is_logic_class = not _DATA_OR_TEST_FILE_RE.search(base)
     siblings = _find_siblings(file_path, repo_root=repo_root)
     sibling_suffix = (
-        f"（同包已存在: {', '.join(siblings)}）" if siblings else ""
+        f" (existing in package: {', '.join(siblings)})" if siblings else ""
     )
 
     # 1. DESIGN-001-LAYER-LEAK: Logic-layer locale hardcoding / multi-lang wordlist
@@ -222,8 +222,8 @@ def analyze_file_diff_design_signals(
                     "DESIGN-001-LAYER-LEAK",
                     ln,
                     rl,
-                    f"【分层越界信号】逻辑类新增语种硬编码分支 ({loc}){sibling_suffix}，建议下沉至数据驱动词典/配置模型",
-                    "将语种规则与词表归拢至 *Registry / *Config / *Spec 并接入热更新，逻辑层保持语种无关。",
+                    f"[Layer-leak signal] Logic class adds hardcoded locale branch ({loc}){sibling_suffix}; move to data-driven lexicon/config model",
+                    "Move locale rules and wordlists to *Registry / *Config / *Spec with hot-reload; keep the logic layer locale-agnostic.",
                 )
                 continue
             m_const = _LOCALE_CONST_RE.search(ml)
@@ -233,8 +233,8 @@ def analyze_file_diff_design_signals(
                     "DESIGN-001-LAYER-LEAK",
                     ln,
                     rl,
-                    f"【分层越界信号】逻辑类新增语种词表/阈值常量 ({m_const.group(1)}){sibling_suffix}，绕过配置热更新",
-                    "将词表与阈值移入 *Registry / *Config，避免逻辑类与热更新配置形成双源。",
+                    f"[Layer-leak signal] Logic class adds locale wordlist/threshold constant ({m_const.group(1)}){sibling_suffix}, bypassing config hot-reload",
+                    "Move wordlists and thresholds into *Registry / *Config to avoid dual sources of truth alongside hot-reloaded config.",
                 )
 
         for m_col in _STATIC_COLLECTION_RE.finditer(masked):
@@ -257,8 +257,8 @@ def analyze_file_diff_design_signals(
                         "DESIGN-001-LAYER-LEAK",
                         ln,
                         rl,
-                        f"【分层越界信号】逻辑类新增硬编码多语词表集合（{len(items)} 项）{sibling_suffix}，建议归拢至词典/配置类",
-                        "将词表下沉至 *Registry / *Config，支持无发版热更新与多语种扩展。",
+                        f"[Layer-leak signal] Logic class adds hardcoded multi-language wordlist ({len(items)} entries){sibling_suffix}; move to lexicon/config class",
+                        "Move wordlists down to *Registry / *Config to support no-deploy hot-reload and multi-locale extensibility.",
                     )
 
     # 2. DESIGN-002-LEGACY-BYPASS: Wrapping existing call in new `if (...)` or adding cross-method mutable flag
@@ -286,8 +286,8 @@ def analyze_file_diff_design_signals(
                                 "DESIGN-002-LEGACY-BYPASS",
                                 ln,
                                 txt,
-                                f"【历史链路旁路信号】既有方法调用 `{s}` 被新条件分支包裹，可能跳过历史拦截/清理逻辑",
-                                "核验新守卫在放行路径是否保持历史链路零改动、零状态污染；若确需替代历史逻辑，应通过配置下线或经人工确认。",
+                                f"[Legacy-path bypass signal] Existing call `{s}` is wrapped in a new conditional branch and may skip legacy interception/cleanup",
+                                "Verify the pass-through path leaves legacy flow untouched and state-free; if replacing legacy logic, sunset it via config or explicit approval.",
                             )
 
             if len(raw_lines) >= 300:
@@ -300,8 +300,8 @@ def analyze_file_diff_design_signals(
                             "DESIGN-002-LEGACY-BYPASS",
                             ln,
                             txt,
-                            f"【隐式状态标志信号】在既有大型类中新增跨方法实例布尔标志 `{m_flag.group(1)}`，易产生重入/状态残留并隐式改变下游控制流",
-                            "优先通过显式返回值传递决策结果，避免使用可变实例字段在方法间隐式旁路历史流程。",
+                            f"[Implicit state-flag signal] Added cross-method instance boolean flag `{m_flag.group(1)}` to an existing large class; risks reentrancy/stale state and implicit downstream control-flow shifts",
+                            "Pass decisions via explicit return values instead of mutable instance flags that implicitly bypass legacy paths across methods.",
                         )
 
     # 3. DESIGN-003-HOTPATH-COST: Duplicate Normalizer.normalize or heavy call hoisted before cheap early-return
@@ -314,8 +314,8 @@ def analyze_file_diff_design_signals(
                     "DESIGN-003-HOTPATH-COST",
                     ln,
                     raw_lines[ln - 1],
-                    f"【热路径重复计算信号】同一文件出现 {len(norm_positions)} 处 `Normalizer.normalize(...)`，疑似对同一输入重复执行 Unicode 规范化",
-                    "复用主流程已规范化的文本或对纯 ASCII 文本跳过 Normalizer，避免热路径重复分配。",
+                    f"[Hot-path duplicate work signal] File contains {len(norm_positions)} `Normalizer.normalize(...)` calls; may normalize the same input repeatedly",
+                    "Reuse normalized text from the main flow or skip Normalizer for pure ASCII input to avoid hot-path allocations.",
                 )
 
     for ln in sorted(added_lines):
@@ -339,8 +339,8 @@ def analyze_file_diff_design_signals(
                     "DESIGN-003-HOTPATH-COST",
                     ln,
                     rl,
-                    "【热路径短路顺序信号】条件组合中将正则/Key匹配放在环境或功能开关判定之前，未开启环境/开关时仍会执行匹配开销",
-                    "将廉价 O(1) 环境/灰度开关判定置于 `&&` 左侧前置短路（如 `isSigEnabled() && isTargetKey(k)`）。",
+                    "[Hot-path short-circuit order signal] Regex/key matching runs before env or feature-flag guard, incurring matching cost even when disabled",
+                    "Put O(1) env/grayscale switch checks on the left side of `&&` to short-circuit first (e.g., `isSigEnabled() && isTargetKey(k)`).",
                 )
 
         m_heavy = _HEAVY_HOTPATH_CALL_RE.search(ml)
@@ -368,8 +368,8 @@ def analyze_file_diff_design_signals(
                         "DESIGN-003-HOTPATH-COST",
                         ln,
                         rl,
-                        f"【热路径短路退化信号】新增计算 `{m_heavy.group(0).strip()}` 位于第 {next_ln} 行廉价长度/超长早退之前，可能对全部未命中流量产生无效分配与扫描",
-                        "优先保持 O(1) 长度/空值/开关早退在前，仅在命中特定分支后按需延迟计算。",
+                        f"[Hot-path short-circuit regression signal] Added `{m_heavy.group(0).strip()}` runs before the cheap length/early-return guard on line {next_ln}, causing wasted allocations/scans on non-matching traffic",
+                        "Keep O(1) length/null/switch early-returns first and defer heavy work until the matching branch is hit.",
                     )
                     break
 
@@ -386,8 +386,8 @@ def analyze_file_diff_design_signals(
                 "DESIGN-004-NULL-FAILOPEN",
                 ln,
                 rl,
-                f"【Fail-Open 边界信号】守卫条件 `{var_name} != null && (...)` 才 `return false`，当 `{var_name} == null` 时将跳过边界校验并穿透执行",
-                f"若契约要求不确定时 fail-open 放行，请改为 `if ({var_name} == null || ...)`；若确需 null 穿透请显式注释或配置声明。",
+                f"[Fail-open boundary signal] Guard `{var_name} != null && (...)` returns false only when non-null; `{var_name} == null` skips the boundary check and falls through",
+                f"If the contract requires fail-open when uncertain, use `if ({var_name} == null || ...)`; if null fall-through is intentional, document it explicitly.",
             )
 
     # 5. DESIGN-005-UNUSED-PRIVATE: Newly added private method with 0 call-site references in the file
@@ -412,8 +412,8 @@ def analyze_file_diff_design_signals(
                 "DESIGN-005-UNUSED-PRIVATE",
                 ln,
                 rl,
-                f"【新增无引用私有方法信号】Diff 新增的私有方法 `{mname}()` 在当前文件内无任何调用点，疑似遗留死代码",
-                "请确认是否遗漏调用接入，或直接删除未使用的私有辅助方法避免死代码堆积。",
+                f"[Unused private method signal] Newly added private method `{mname}()` has no call sites in this file and looks like dead code",
+                "Wire up the intended call site or delete the unused private helper to prevent dead-code accumulation.",
             )
 
     # 6. DESIGN-006-INDENT-NOISE: Pure whitespace/indentation-only churn in hunks with no structural block change
@@ -457,8 +457,8 @@ def analyze_file_diff_design_signals(
                 "DESIGN-006-INDENT-NOISE",
                 first_ln,
                 first_txt,
-                f"【最小 Diff 噪音信号】检测到 {len(indent_noise_lines)} 行纯缩进/空白改动（无代码块层级变化），易污染 Diff 并增加人工 Review 风险",
-                "Hotfix 与常规改动严禁顺手重排无关行缩进或格式化未改动代码，请还原无关空白变更以保持最小 Diff。",
+                f"[Minimal-diff noise signal] Detected {len(indent_noise_lines)} whitespace/indentation-only lines without structural block changes, polluting the diff",
+                "Do not reformat or re-indent unrelated lines in hotfixes or feature diffs; revert incidental whitespace churn to keep the diff minimal.",
             )
 
     return signals

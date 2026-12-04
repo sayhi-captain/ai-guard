@@ -13,6 +13,7 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from guard_lib.core.config import load_repo_config
+from guard_lib.core.i18n import t
 from guard_lib.core.state_store import guard_state_dir, read_json, resolve_branch, update_json
 
 _BREAKER_FILENAME = "verify_breaker.json"
@@ -127,17 +128,25 @@ def format_breaker_notice(status: Dict[str, Any]) -> Tuple[str, str]:
     fails = status.get("consecutive_fails", 0)
     threshold = status.get("threshold", 2)
     files = status.get("files") or []
-    files_str = ", ".join(f"`{f}`" for f in files[:6]) or "(当前改动范围)"
+    files_model = ", ".join(f"`{f}`" for f in files[:6]) or "(current change scope)"
+    files_user = ", ".join(f"`{f}`" for f in files[:6]) or t(
+        "hygiene.verify_breaker.current_scope", "(current change scope)"
+    )
 
     model_msg = (
-        f"[ai-guard 验证熔断触发] 分支 `{br}` 上 `agent-verify` 已连续失败 {fails} 次"
-        f"（阈值 {threshold}，涉及 {files_str}）。禁止继续盲目试错硬改！"
-        "请立即停止重复修补，执行 `guard-review packet --mode bug-triage --issue \"...\"` "
-        "进行独立根因与置信度评估（<70% 果断止损/回滚重开，并在复盘后执行 `guard-ledger breaker reset` 或通过验证解除熔断）。"
+        f"[ai-guard verify circuit breaker tripped] `agent-verify` failed {fails} consecutive times on branch `{br}` "
+        f"(threshold: {threshold}, scope: {files_model}). Stop blind retry edits immediately. "
+        "Run `guard-review packet --mode bug-triage --issue \"...\"` for independent root-cause & confidence triage "
+        "(<70% confidence -> stop-loss/pivot or revert; reset via `guard-ledger breaker reset` or a passing verification run)."
     )
-    user_md = (
-        f"> [!CAUTION] **验证熔断已触发**（分支 `{br}` 连续失败 **{fails}/{threshold}** 次）\n\n"
-        f"- 涉及文件: {files_str}\n"
-        "- 建议动作: 停止盲目重试，运行 `guard-review packet --mode bug-triage` 做置信度止损评估。"
+    user_md = t(
+        "hygiene.verify_breaker.user_notice",
+        "> [!CAUTION] **Verify circuit breaker tripped** (branch `{branch}` failed **{fails}/{threshold}** consecutive times)\n\n"
+        "- Scope: {files}\n"
+        "- Recommended action: Stop blind retries and run `guard-review packet --mode bug-triage` for root-cause stop-loss triage.",
+        branch=br,
+        fails=fails,
+        threshold=threshold,
+        files=files_user,
     )
     return model_msg, user_md

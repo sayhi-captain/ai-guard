@@ -29,6 +29,7 @@ from guard_lib.core.git_utils import (
     load_guardignore,
     run_git,
 )
+from guard_lib.core.i18n import localize_violation_fields, t
 from guard_lib.core.models import COLOR_BOLD, COLOR_RED, COLOR_RESET, COLOR_YELLOW
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.scanner import get_supported_targets, scan_text
@@ -182,8 +183,8 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
     # 1. Bypass env vars
     if re.search(r"(?:^|[\s;|&])SKIP_GUARD(?:_FORCE)?\s*=\s*1\b", stripped_quotes):
         return (
-            "禁止 AI Agent 使用 SKIP_GUARD=1 / SKIP_GUARD_FORCE=1 绕过本地护栏。",
-            "移除 SKIP_GUARD 环境变量，按报错提示就地修复违规代码。",
+            "AI agents must not bypass local guardrails via SKIP_GUARD=1 / SKIP_GUARD_FORCE=1.",
+            "Remove SKIP_GUARD and fix the reported violations directly.",
         )
 
     # 2. git commit --no-verify / -n
@@ -192,20 +193,20 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
             r"(?:^|\s)-[a-zA-Z]*n[a-zA-Z]*(?:\s|$)", stripped_quotes
         ):
             return (
-                "禁止使用 git commit --no-verify / -n 跳过提交检查。",
-                "直接执行正常的 git commit，若命中拦截则根据提示修正代码。",
+                "Do not bypass commit checks with git commit --no-verify / -n.",
+                "Run a normal git commit and fix any blocked violations reported by hooks.",
             )
 
     # 3. Unauthorized upload during build/test (LSN-004)
     if re.search(r"\bnano\s+build\b[^\n]*(?:\s-u\b|\s--upload\b)", stripped_quotes):
         return (
-            "【LSN-004 拦截】严禁在本地执行带 -u / --upload 的 nano build 命令。",
-            "请使用纯本地构建命令。",
+            "[LSN-004 block] Local `nano build` must never pass -u / --upload.",
+            "Use a strictly local build command without remote upload flags.",
         )
     if re.search(r"\b(?:ossutil|aliyun\s+oss|coscmd)\s+cp\b[^\n]*oss://", cmd):
         return (
-            "【LSN-004 拦截】严禁在开发会话中直接向远程 OSS 上传制品。",
-            "上传动作必须隔离在受控发布流水线中执行。",
+            "[LSN-004 block] Do not upload artifacts directly to remote OSS from a dev session.",
+            "Isolate uploads to authorized release pipelines.",
         )
 
     # 4. Self-tampering guard (config-guard)
@@ -215,16 +216,16 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
     ):
         if not _is_in_guard_repo(effective_cwd):
             return (
-                "【防自篡改拦截】严禁从业务仓库会话修改或删除 ai-guard 守护脚本。",
-                "如需调整规则，请在独立治理会话中审慎修改并运行 tests/run-tests.sh。",
+                "[Anti-tamper block] External repo sessions must not modify or delete ai-guard scripts.",
+                "Adjust rules only inside the ai-guard repository and run tests/run-tests.sh.",
             )
 
     if ".guardignore" in cmd and re.search(
         r"(?:echo|printf|cat)\s+['\"]?\s*\*{1,2}\s*['\"]?\s*>>?\s*\.guardignore", cmd
     ):
         return (
-            "【防逃逸拦截】严禁向 .guardignore 写入通配符 '*' 全量排除文件。",
-            "仅允许精确排除生成目录或特定文件名。",
+            "[Anti-bypass block] Wildcard '*' entries in .guardignore are forbidden.",
+            "Exclude only specific generated directories or filenames.",
         )
 
     # 5. Heavy full-repo Maven / Gradle test/verify/package interception
@@ -244,8 +245,8 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
             )
             if not is_scoped:
                 return (
-                    "【分层测试治理】局部修改阶段禁止直接运行无范围全量 mvn test/verify/package，避免消耗大量等待时间。",
-                    "请改用 `agent-verify --changed-tests` 仅运行关联单测；若功能已全部完成需全量回归，请加 `ALLOW_FULL_MVN=1`。",
+                    "[Tiered verification] Avoid unscoped full `mvn test/verify/package` during iterative edits.",
+                    "Run `agent-verify --changed-tests` for scoped tests, or prefix `ALLOW_FULL_MVN=1` for final full regression.",
                 )
 
         if re.search(r"(?:^|[\s;|&])(?:\./)?gradlew?\b", stripped_quotes) and re.search(
@@ -258,8 +259,8 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
             )
             if not is_scoped_gradle:
                 return (
-                    "【分层测试治理】局部修改阶段禁止直接运行无范围全量 gradle test/check。",
-                    "请加 `--tests <ClassOrMethod>` 定向测试，或整体完成后使用 `ALLOW_FULL_TEST=1`。",
+                    "[Tiered verification] Avoid unscoped full `gradle test/check` during iterative edits.",
+                    "Use `--tests <ClassOrMethod>` for targeted tests, or prefix `ALLOW_FULL_TEST=1` for full regression.",
                 )
 
     # 6. Online DB query LIMIT / unconditional COUNT(*) guard
@@ -271,13 +272,13 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
                 r"(?i)\bWHERE\b", cmd
             ):
                 return (
-                    "【线上查数红线】严禁执行无 WHERE 条件的全表 SELECT COUNT(*) 查询。",
-                    "请先通过日志确认范围，或补充精确过滤条件与 LIMIT。",
+                    "[Live DB redline] Unconditional full-table SELECT COUNT(*) without WHERE is forbidden.",
+                    "Check logs first or add selective WHERE filters and a LIMIT.",
                 )
             if not re.search(r"(?i)\bLIMIT\s+\d+\b", cmd):
                 return (
-                    "【线上查数红线】直连数据库执行 SELECT 查询必须显式携带 LIMIT 限制，严禁全量查库。",
-                    "请补充 `LIMIT <N>`（如 `LIMIT 20`），并优先通过业务日志排查。",
+                    "[Live DB redline] Direct database SELECT queries must include an explicit LIMIT.",
+                    "Add `LIMIT <N>` (e.g., `LIMIT 20`) and prefer business logs for diagnosis.",
                 )
 
     # 7. Prevent reverse-merging release/* into feature/fix branches (LSN-008)
@@ -289,8 +290,8 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
             cur_branch = r_br.stdout.strip() if r_br.returncode == 0 else ""
             if cur_branch and re.match(r"^(?:feature|feat|fix|hotfix|bugfix)[/\-]", cur_branch, re.IGNORECASE):
                 return (
-                    f"【LSN-008 拦截】严禁将 release 发布分支反向合入功能/修复分支 ({cur_branch})！",
-                    "解决发布冲突必须在 release 部署分支上进行，切勿污染原业务/修复分支或错推发布代码。",
+                    f"[LSN-008 block] Do not reverse-merge a release branch into feature/fix branch ({cur_branch}).",
+                    "Resolve release conflicts only on the release/* deployment branch so feature branches stay clean.",
                 )
         except OSError as exc:
             fail_open("agent_hook.check_branch_merge", exc)
@@ -298,13 +299,13 @@ def _check_shell_command(cmd: str, effective_cwd: str) -> Optional[Tuple[str, st
     # 8. Prevent AI from self-authorizing test reduction or thawing frozen paths
     if re.search(r"(?:^|\s)--allow-test-reduction(?:\s|$)", stripped_quotes):
         return (
-            "【防删测试凑绿拦截】禁止 AI 自主携带 --allow-test-reduction 跳过测试回退门禁。",
-            "请恢复被删除的 @Test 或断言；确属合理测试重构请先向开发者说明，由开发者本人在终端确认执行。",
+            "[Anti-test-deletion block] AI must not self-authorize `--allow-test-reduction` to skip test-regression gates.",
+            "Restore deleted @Test methods/assertions, or ask the developer to confirm and run it directly.",
         )
     if re.search(r"\bguard-ledger\s+freeze\s+thaw\b", stripped_quotes):
         return (
-            "【冻结路径防解冻拦截】禁止 AI 自主解冻已冻结路径 (guard-ledger freeze thaw)。",
-            "如验收口径确需变更，请由开发者确认并在终端手动解冻。",
+            "[Frozen-path block] AI must not unilaterally thaw frozen paths (`guard-ledger freeze thaw`).",
+            "Ask the developer to confirm scope changes and thaw manually in their terminal.",
         )
 
     # 9. Block shell commands that overwrite/remove frozen paths (e.g. frozen tests / shipped migrations)
@@ -340,8 +341,8 @@ def _check_file_write(
             for line in blob.splitlines():
                 if line.strip() in {"*", "**", "*.*", "/*", "/**"}:
                     return (
-                        "【防逃逸拦截】禁止向 .guardignore 写入 '*' / '**' 全量通配规则。",
-                        "请仅填写具体路径或后缀规则。",
+                        "[Anti-bypass block] Wildcard '*' / '**' rules in .guardignore are forbidden.",
+                        "Specify concrete paths or extensions only.",
                     )
 
     # 2. Prevent external repo sessions from tampering with ai-guard hooks/bin
@@ -354,16 +355,16 @@ def _check_file_write(
         for pd in protected_dirs:
             if abs_target == pd or abs_target.startswith(pd + os.sep):
                 return (
-                    f"【防自篡改拦截】禁止在外部业务仓库中篡改全局护栏文件 ({file_path})。",
-                    "请返回修复业务代码本身。",
+                    f"[Anti-tamper block] Do not modify global guardrail files ({file_path}) from an external repo.",
+                    "Fix the application code instead.",
                 )
 
     # 3. Prevent AI from tampering with dynamic freeze list directly
     norm_target = abs_target.replace("\\", "/")
     if norm_target.endswith("/.ai-guard/frozen.json"):
         return (
-            f"【冻结路径防篡改拦截】禁止直接修改冻结清单文件 ({file_path})。",
-            "如需调整冻结范围，请由开发者通过 `guard-ledger freeze` 命令管理。",
+            f"[Frozen-path tamper block] Direct edits to the freeze ledger ({file_path}) are forbidden.",
+            "Ask the developer to manage frozen paths via `guard-ledger freeze`.",
         )
 
     # 4. Enforce repository frozen_paths (frozen acceptance tests / shipped migrations / generated files)
@@ -479,7 +480,7 @@ def _handle_pre_tool_use(
                 client=client,
                 event="pre-tool-use",
                 decision="ask" if client == "antigravity" else "deny",
-                reason="AI_GUARD_CONFIRM_WARN=1 放行 WARN 需人工确认",
+                reason="AI_GUARD_CONFIRM_WARN=1 requires human confirmation to allow WARN commit",
                 target=cmd or "",
                 severity="WARN",
                 repo_path=effective_cwd,
@@ -490,18 +491,23 @@ def _handle_pre_tool_use(
                 json.dumps(
                     {
                         "decision": "force_ask",
-                        "reason": "[ai-guard 人工确认门禁] AI 请求携带 AI_GUARD_CONFIRM_WARN=1 放行 WARN 告警提交（ERROR 红线仍硬阻断）。请确认你已审阅全部 WARN 明细后再点击允许。",
+                        "reason": t(
+                            "hook.confirm_warn_force_ask",
+                            "[ai-guard human confirmation gate] AI requested AI_GUARD_CONFIRM_WARN=1 to allow a WARN commit (ERROR redlines remain blocked). Confirm you have reviewed all WARN details before approving.",
+                        ),
                     },
                     ensure_ascii=False,
                 )
             )
             return 0
         print(
-            f"\n{COLOR_RED}{COLOR_BOLD}🚫 [guard-agent-hook PreToolUse 拦截]{COLOR_RESET} 禁止 AI 自主携带 AI_GUARD_CONFIRM_WARN=1 放行 WARN 提交。",
+            f"\n{COLOR_RED}{COLOR_BOLD}🚫 {t('hook.pre_block_prefix', '[guard-agent-hook PreToolUse blocked]')}{COLOR_RESET} "
+            f"{t('hook.confirm_warn_deny', 'AI must not unilaterally pass AI_GUARD_CONFIRM_WARN=1 to bypass WARN gates.')}",
             file=sys.stderr,
         )
         print(
-            f"{COLOR_YELLOW}💡 建议动作:{COLOR_RESET} 请先向开发者完整展示所有 WARN 告警明细，由开发者人工确认后在终端执行 `AI_GUARD_CONFIRM_WARN=1 git commit ...` 或授权行级 `// guard:ignore`。\n",
+            f"{COLOR_YELLOW}💡 {t('hook.suggested_action', 'Suggested action')}:{COLOR_RESET} "
+            f"{t('hook.confirm_warn_hint', 'Show all WARN details to the developer first so they can confirm and run `AI_GUARD_CONFIRM_WARN=1 git commit ...` or approve an inline `// guard:ignore`.')}\n",
             file=sys.stderr,
         )
         return 2
@@ -538,7 +544,7 @@ def _handle_pre_tool_use(
                 json.dumps(
                     {
                         "decision": "deny",
-                        "reason": f"[ai-guard PreToolUse 拦截] {reason} 建议动作: {suggestion}",
+                        "reason": f"[ai-guard PreToolUse blocked] {reason} Suggested action: {suggestion}",
                     },
                     ensure_ascii=False,
                 )
@@ -550,10 +556,13 @@ def _handle_pre_tool_use(
     if blocked:
         reason, suggestion = blocked
         print(
-            f"\n{COLOR_RED}{COLOR_BOLD}🚫 [guard-agent-hook PreToolUse 拦截]{COLOR_RESET} {reason}",
+            f"\n{COLOR_RED}{COLOR_BOLD}🚫 {t('hook.pre_block_prefix', '[guard-agent-hook PreToolUse blocked]')}{COLOR_RESET} {reason}",
             file=sys.stderr,
         )
-        print(f"{COLOR_YELLOW}💡 建议动作:{COLOR_RESET} {suggestion}\n", file=sys.stderr)
+        print(
+            f"{COLOR_YELLOW}💡 {t('hook.suggested_action', 'Suggested action')}:{COLOR_RESET} {suggestion}\n",
+            file=sys.stderr,
+        )
         return 2
 
     return 0
@@ -673,19 +682,30 @@ def _handle_post_tool_use(
                     was_blocked = bool(payload.get("error"))
                     has_err = any(r.get("severity") == "ERROR" for r in recent)
                     banner = "> [!CAUTION]" if (was_blocked or has_err) else "> [!WARNING]"
-                    status_label = "已阻断提交/推送" if was_blocked else "已触发记录"
+                    status_en = "blocked commit/push" if was_blocked else "recorded alerts"
+                    status_user = (
+                        t("hook.git_status_blocked", "blocked commit/push")
+                        if was_blocked
+                        else t("hook.git_status_recorded", "recorded alerts")
+                    )
                     user_lines = [
-                        f"{banner} **ai-guard Git 门禁报告 ({status_label} · {len(recent)} 条)**",
+                        f"{banner} **{t('hook.git_gate_user_title', 'ai-guard Git Gate Report ({status} · {count} items)', status=status_user, count=len(recent))}**",
                         "",
                     ]
                     model_lines = [
-                        f"[ai-guard Git 门禁报告] 刚才的 Git 操作 ({status_label}) 触发以下 {len(recent)} 条规则，必须在回复中如实向用户展示并说明处理方式（严禁静默吞掉或未经确认擅自放行）:"
+                        f"[ai-guard Git Gate Report] The recent Git operation ({status_en}) triggered {len(recent)} rule(s). Report every rule ID, file/line, and resolution explicitly to the user in the user's language (never swallow warnings):"
                     ]
                     for r in recent[:8]:
                         loc = f"`{r.get('file_path', '-')}:{r.get('line_no', '')}`"
-                        item_txt = f"- `[{r.get('severity', 'WARN')}]` `{r.get('rule_id', '-')}` {loc} — {r.get('message', '')}"
-                        user_lines.append(item_txt)
-                        model_lines.append(item_txt)
+                        rid = r.get("rule_id", "-")
+                        raw_msg = r.get("message", "")
+                        loc_msg, _ = localize_violation_fields(rid, raw_msg, "")
+                        model_lines.append(
+                            f"- `[{r.get('severity', 'WARN')}]` `{rid}` {loc} — {raw_msg}"
+                        )
+                        user_lines.append(
+                            f"- `[{r.get('severity', 'WARN')}]` `{rid}` {loc} — {loc_msg}"
+                        )
                     _write_pending_alert(conv_id, "\n".join(model_lines), "\n".join(user_lines))
                 print("{}")
             return 0
@@ -795,7 +815,7 @@ def _handle_post_tool_use(
             client=client,
             event="post-tool-use",
             decision="deny" if (errors or has_test_hygiene) else "warn",
-            reason=f"检测到 {len(errors)} 处 ERROR, {len(warns)} 处 WARN",
+            reason=f"Detected {len(errors)} ERROR, {len(warns)} WARN",
             target=abs_file,
             rule_ids=sorted({v.rule_id for v in violations}),
             severity="ERROR" if errors else "WARN",
@@ -807,48 +827,66 @@ def _handle_post_tool_use(
         conv_id = str(payload.get("conversationId", "") or "")
         if conv_id and (errors or warns):
             banner = "> [!CAUTION]" if errors else "> [!WARNING]"
+            kind_en = "redline alert" if errors else "hygiene & test-quality alert"
             model_lines = [
-                f"[ai-guard PostToolUse {'红线告警' if errors else '规范与测试质量告警'}] 刚修改的文件 `{abs_file}` 存在 {len(errors)} 处 ERROR、{len(warns)} 处 WARN，请优先就地修复（ERROR 红线将阻断提交，WARN 仅告警提示不阻断）:"
+                f"[ai-guard PostToolUse {kind_en}] `{abs_file}` hit {len(errors)} ERROR and {len(warns)} WARN. Fix in place before proceeding (ERROR blocks commits; WARN is advisory and must still be reported to the user in their language):"
             ]
             user_lines = [
-                f"{banner} **ai-guard 编辑期检测**: `{os.path.basename(abs_file)}` 命中 {len(errors)} 处 ERROR、{len(warns)} 处 WARN",
+                f"{banner} **{t('hook.edit_check_user_title', 'ai-guard Edit Check')}**: "
+                f"{t('hook.edit_check_user_summary', '`{file}` hit {errors} ERROR, {warns} WARN', file=os.path.basename(abs_file), errors=len(errors), warns=len(warns))}",
                 "",
             ]
+            line_word = t("hook.line_label", "Line")
+            fix_word = t("violation.fix_label", "Fix")
             for v in (errors + warns)[:8]:
-                line_item = f"- `[{v.severity}]` `[{v.rule_id}]` 行 {v.line_no}: {v.message} (修复建议: {v.fix_suggestion})"
-                model_lines.append(line_item)
-                user_lines.append(line_item)
+                model_lines.append(
+                    f"- `[{v.severity}]` `[{v.rule_id}]` line {v.line_no}: {v.message} (fix: {v.fix_suggestion})"
+                )
+                loc_msg, loc_fix = localize_violation_fields(v.rule_id, v.message, v.fix_suggestion)
+                user_lines.append(
+                    f"- `[{v.severity}]` `[{v.rule_id}]` {line_word} {v.line_no}: {loc_msg} ({fix_word}: {loc_fix})"
+                )
             if has_test_hygiene:
-                tip = "请清理无意义单测（POJO/Mock自证/爆量用例），仅覆盖含真实业务逻辑的核心方法。"
-                model_lines.append(f"- 重要要求: {tip}")
-                user_lines.append(f"- **处理要求**: {tip}")
+                model_lines.append(
+                    "- Action required: Remove trivial/POJO/mock-only/bloated unit tests; keep focused tests for real business logic."
+                )
+                user_lines.append(
+                    f"- **{t('hook.action_required', 'Action required')}**: "
+                    f"{t('hook.test_hygiene_tip', 'Remove trivial/POJO/mock-only/bloated unit tests and keep focused tests for core business logic.')}"
+                )
             _write_pending_alert(conv_id, "\n".join(model_lines), "\n".join(user_lines))
         print("{}")
         return 0
 
     if errors:
         print(
-            f"\n{COLOR_RED}{COLOR_BOLD}🚫 [guard-agent-hook PostToolUse 即时拦截] 刚写入的文件存在 {len(errors)} 处红线违规:{COLOR_RESET}\n",
+            f"\n{COLOR_RED}{COLOR_BOLD}🚫 {t('hook.post_error_banner', '[guard-agent-hook PostToolUse blocked] {count} redline violation(s) in edited file:', count=len(errors))}{COLOR_RESET}\n",
             file=sys.stderr,
         )
         for v in violations:
             print(v, file=sys.stderr)
-        print(f"{COLOR_YELLOW}请立即就地修复上述红线问题后再继续开发。{COLOR_RESET}", file=sys.stderr)
+        print(
+            f"{COLOR_YELLOW}{t('hook.post_error_footer', 'Fix the redline violation(s) above before continuing.')}{COLOR_RESET}",
+            file=sys.stderr,
+        )
         return 2
 
     if has_test_hygiene:
         print(
-            f"\n{COLOR_RED}{COLOR_BOLD}🚫 [guard-agent-hook PostToolUse 测试瘦身拦截] 检测到无意义或爆量单元测试:{COLOR_RESET}\n",
+            f"\n{COLOR_RED}{COLOR_BOLD}🚫 {t('hook.post_test_hygiene_banner', '[guard-agent-hook PostToolUse test-hygiene block] Trivial or bloated unit tests detected:')}{COLOR_RESET}\n",
             file=sys.stderr,
         )
         for v in warns:
             print(v, file=sys.stderr)
-        print(f"{COLOR_YELLOW}请删除无意义单测，仅保留核心业务逻辑用例。{COLOR_RESET}", file=sys.stderr)
+        print(
+            f"{COLOR_YELLOW}{t('hook.post_test_hygiene_footer', 'Remove low-value tests and retain only core business logic cases.')}{COLOR_RESET}",
+            file=sys.stderr,
+        )
         return 2
 
     if warns:
         print(
-            f"\n{COLOR_YELLOW}{COLOR_BOLD}⚠️  [guard-agent-hook PostToolUse 规范提醒] 检测到 {len(warns)} 处规范建议（git commit 仅告警提示不阻断，建议顺手修复）:{COLOR_RESET}\n",
+            f"\n{COLOR_YELLOW}{COLOR_BOLD}⚠️  {t('hook.post_warn_banner', '[guard-agent-hook PostToolUse advisory] {count} warning(s) detected (advisory on commit; consider fixing now):', count=len(warns))}{COLOR_RESET}\n",
             file=sys.stderr,
         )
         for v in warns:
@@ -877,23 +915,23 @@ def _handle_pre_invocation(payload: Dict[str, Any]) -> int:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description=f"guard-agent-hook v{VERSION} - AI 工具调用期实时护栏")
+    parser = argparse.ArgumentParser(description=f"guard-agent-hook v{VERSION} - Real-time AI tool-use guardrail")
     parser.add_argument(
         "--event",
         choices=["pre-tool-use", "post-tool-use", "pre-invocation"],
         default="pre-tool-use",
-        help="Hook 触发阶段",
+        help="Hook lifecycle stage",
     )
     parser.add_argument(
         "--client",
         choices=["auto", "claude", "antigravity", "codex"],
         default="auto",
-        help="Hook 宿主协议格式 (默认 auto 自动识别)",
+        help="Host agent protocol (default: auto-detect)",
     )
-    parser.add_argument("--packs", type=str, help="启用的规则包 (默认全部)")
-    parser.add_argument("--command", type=str, help="直接指定待校验的 Shell 命令 (便于本地测试)")
-    parser.add_argument("--file", type=str, help="直接指定待校验的文件路径 (便于本地测试)")
-    parser.add_argument("--no-audit", action="store_true", help="不写入 agent_hooks 审计日志")
+    parser.add_argument("--packs", type=str, help="Enabled rule packs (default: auto/all)")
+    parser.add_argument("--command", type=str, help="Shell command to validate directly (for local testing)")
+    parser.add_argument("--file", type=str, help="File path to scan directly (for local testing)")
+    parser.add_argument("--no-audit", action="store_true", help="Skip writing agent_hooks audit logs")
     args = parser.parse_args(argv)
 
     explicit_packs: Optional[Set[str]] = None

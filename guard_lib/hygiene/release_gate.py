@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional, Set
 
 from guard_lib.core.config import load_repo_config
 from guard_lib.core.git_utils import is_git_repo, load_guardignore, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.scanner import scan_directory
 from guard_lib.hygiene.branch_ledger import check_branch_baseline
@@ -171,7 +172,10 @@ def generate_rollback_plan(repo_path: str) -> Dict[str, Any]:
     if not snaps:
         return {
             "has_snapshot": False,
-            "message": "暂无已保存的发布快照。请先在发版前执行 `guard-release snapshot --dir .`。",
+            "message": t(
+                "hygiene.release_gate.no_snapshot",
+                "No release snapshots saved yet. Run `guard-release snapshot --dir .` before releasing.",
+            ),
         }
 
     latest = snaps[-1]
@@ -188,7 +192,14 @@ def generate_rollback_plan(repo_path: str) -> Dict[str, Any]:
 
     commands = []
     if target.get("sha"):
-        commands.append(f"git revert --no-edit {latest.get('sha')}  # 或查看差异: git diff {target['sha']}..HEAD")
+        commands.append(
+            t(
+                "hygiene.release_gate.revert_cmd",
+                "git revert --no-edit {latest_sha}  # or inspect diff: git diff {target_sha}..HEAD",
+                latest_sha=latest.get("sha"),
+                target_sha=target["sha"],
+            )
+        )
         if changed_config_files:
             files_arg = " ".join(changed_config_files)
             commands.append(f"git checkout {target['sha']} -- {files_arg}")
@@ -224,11 +235,30 @@ def run_release_checks(
         st = run_git(abs_repo, ["status", "--porcelain"])
         dirty = [ln for ln in st.stdout.splitlines() if ln.strip()]
         if dirty:
-            add_check("git_clean", False, "FAIL", f"工作区存在 {len(dirty)} 处未提交改动，发版前必须提交干净。")
+            add_check(
+                "git_clean",
+                False,
+                "FAIL",
+                t(
+                    "hygiene.release_gate.git_dirty",
+                    "Working tree has {count} uncommitted change(s); commit cleanly before release.",
+                    count=len(dirty),
+                ),
+            )
         else:
-            add_check("git_clean", True, "PASS", "工作区干净，无未提交改动。")
+            add_check(
+                "git_clean",
+                True,
+                "PASS",
+                t("hygiene.release_gate.git_clean", "Working tree is clean with no uncommitted changes."),
+            )
     else:
-        add_check("git_clean", True, "SKIP", "当前目录非 Git 仓库，跳过工作区洁净检查。")
+        add_check(
+            "git_clean",
+            True,
+            "SKIP",
+            t("hygiene.release_gate.git_not_repo", "Directory is not a Git repository; skipped clean-tree check."),
+        )
 
     # 2. verify_receipt
     has_pom = os.path.isfile(os.path.join(abs_repo, "pom.xml"))
@@ -247,7 +277,10 @@ def run_release_checks(
                 "verify_receipt",
                 False,
                 "FAIL",
-                "缺少本地验证凭证 (.git/.ai_guard_verified)，请先执行 `agent-verify --full-verify`（或 `--changed-tests`）。",
+                t(
+                    "hygiene.release_gate.receipt_missing",
+                    "Missing local verification receipt (.git/.ai_guard_verified); run `agent-verify --full-verify` (or `--changed-tests`) first.",
+                ),
             )
         else:
             try:
@@ -266,26 +299,56 @@ def run_release_checks(
                         "verify_receipt",
                         False,
                         "FAIL",
-                        "本地验证凭证已过期（与当前 HEAD 代码树不匹配），请重新运行 `agent-verify`。",
+                        t(
+                            "hygiene.release_gate.receipt_stale",
+                            "Local verification receipt is stale (does not match current HEAD tree); re-run `agent-verify`.",
+                        ),
                     )
                 elif not mode_ok:
                     add_check(
                         "verify_receipt",
                         False,
                         "FAIL",
-                        f"验证模式 '{mode}' 不满足发布要求 {allowed_modes}，请运行测试验证。",
+                        t(
+                            "hygiene.release_gate.receipt_mode_invalid",
+                            "Verification mode '{mode}' does not satisfy required modes {allowed_modes}; run test verification.",
+                            mode=mode,
+                            allowed_modes=allowed_modes,
+                        ),
                     )
                 else:
                     add_check(
                         "verify_receipt",
                         True,
                         "PASS",
-                        f"本地验证凭证有效 (mode={mode}, timestamp={data.get('timestamp', '-')})。",
+                        t(
+                            "hygiene.release_gate.receipt_valid",
+                            "Local verification receipt is valid (mode={mode}, timestamp={timestamp}).",
+                            mode=mode,
+                            timestamp=data.get("timestamp", "-"),
+                        ),
                     )
             except Exception as e:
-                add_check("verify_receipt", False, "FAIL", f"读取验证凭证失败: {e}")
+                add_check(
+                    "verify_receipt",
+                    False,
+                    "FAIL",
+                    t(
+                        "hygiene.release_gate.receipt_read_error",
+                        "Failed to read verification receipt: {error}",
+                        error=e,
+                    ),
+                )
     else:
-        add_check("verify_receipt", True, "SKIP", "未配置强验证要求且非 Maven 仓库，跳过验证凭证核验。")
+        add_check(
+            "verify_receipt",
+            True,
+            "SKIP",
+            t(
+                "hygiene.release_gate.receipt_skipped",
+                "No strict verify mode configured and not a Maven repo; skipped receipt check.",
+            ),
+        )
 
     # 3. version_sync
     detected_ver = detect_project_version(abs_repo)
@@ -300,7 +363,9 @@ def run_release_checks(
         for vf in version_files:
             full_vf = os.path.join(abs_repo, vf)
             if not os.path.isfile(full_vf):
-                missing_in.append(f"{vf}(不存在)")
+                missing_in.append(
+                    t("hygiene.release_gate.file_missing", "{path}(missing)", path=vf)
+                )
                 continue
             try:
                 with open(full_vf, "r", encoding="utf-8", errors="replace") as fp:
@@ -327,24 +392,45 @@ def run_release_checks(
                 "version_sync",
                 False,
                 "FAIL",
-                f"目标版本 `{target_ver}` 未同步更新至以下文件: {', '.join(missing_in)}",
+                t(
+                    "hygiene.release_gate.version_unsynced",
+                    "Target version `{version}` was not updated in: {files}",
+                    version=target_ver,
+                    files=", ".join(missing_in),
+                ),
             )
         elif bump_failed:
             add_check(
                 "version_sync",
                 False,
                 "FAIL",
-                f"版本号 `{target_ver}` 与上次发版快照相同但提交已变化，请递增版本号后再发布。",
+                t(
+                    "hygiene.release_gate.version_not_bumped",
+                    "Version `{version}` matches the last release snapshot while HEAD changed; bump version before release.",
+                    version=target_ver,
+                ),
             )
         else:
             add_check(
                 "version_sync",
                 True,
                 "PASS",
-                f"版本号 `{target_ver}` 在所有声明文件与历史快照校验中保持一致。",
+                t(
+                    "hygiene.release_gate.version_synced",
+                    "Version `{version}` is consistent across all declared files and release snapshots.",
+                    version=target_ver,
+                ),
             )
     else:
-        add_check("version_sync", True, "SKIP", "未指定 --version 且无 .ai-guard-release.json 版本文件清单。")
+        add_check(
+            "version_sync",
+            True,
+            "SKIP",
+            t(
+                "hygiene.release_gate.version_skipped",
+                "No --version specified and no version_files configured in .ai-guard-release.json.",
+            ),
+        )
 
     # 4. static_scan
     ignore_patterns = load_guardignore(abs_repo)
@@ -364,10 +450,24 @@ def run_release_checks(
             "static_scan",
             False,
             "FAIL",
-            f"静态扫描发现 {len(blocking)} 处阻断项 (如: {sample})。",
+            t(
+                "hygiene.release_gate.static_blocking",
+                "Static scan found {count} blocking issue(s) (e.g. {sample}).",
+                count=len(blocking),
+                sample=sample,
+            ),
         )
     else:
-        add_check("static_scan", True, "PASS", f"静态扫描通过 (告警 {len(violations)} 处非阻断)。")
+        add_check(
+            "static_scan",
+            True,
+            "PASS",
+            t(
+                "hygiene.release_gate.static_passed",
+                "Static scan passed ({warnings} non-blocking warning(s)).",
+                warnings=len(violations),
+            ),
+        )
 
     # 5. safe_mode_check
     safe_markers = cfg.get("safe_mode_markers") or []
@@ -394,17 +494,30 @@ def run_release_checks(
                 "safe_mode_check",
                 False,
                 "FAIL",
-                f"兜底安全模式 / 灰度降级开关缺失: {', '.join(missing_markers)}",
+                t(
+                    "hygiene.release_gate.safe_mode_missing",
+                    "Missing safe-mode / degradation fallback markers: {markers}",
+                    markers=", ".join(missing_markers),
+                ),
             )
         else:
             add_check(
                 "safe_mode_check",
                 True,
                 "PASS",
-                f"已验证 {len(safe_markers)} 项安全模式/降级兜底标记完整存在。",
+                t(
+                    "hygiene.release_gate.safe_mode_passed",
+                    "Verified {count} safe-mode / fallback marker(s) present.",
+                    count=len(safe_markers),
+                ),
             )
     else:
-        add_check("safe_mode_check", True, "SKIP", "未配置 safe_mode_markers 兜底标记清单。")
+        add_check(
+            "safe_mode_check",
+            True,
+            "SKIP",
+            t("hygiene.release_gate.safe_mode_skipped", "No safe_mode_markers configured."),
+        )
 
     # 6. branch_baseline (LSN-008: verify branch ledger parent baseline when tracked or enforced)
     if is_git:
@@ -419,7 +532,15 @@ def run_release_checks(
         else:
             add_check("branch_baseline", True, "SKIP", str(bl_res.get("detail", "")))
     else:
-        add_check("branch_baseline", True, "SKIP", "当前目录非 Git 仓库，跳过分支基线检查。")
+        add_check(
+            "branch_baseline",
+            True,
+            "SKIP",
+            t(
+                "hygiene.release_gate.branch_not_repo",
+                "Directory is not a Git repository; skipped branch baseline check.",
+            ),
+        )
 
     overall_passed = all(c["passed"] for c in checks)
     return {

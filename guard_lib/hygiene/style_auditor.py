@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Style & Design Token Auditor (UI 样式硬编码与内联样式泛滥检测)
-------------------------------------------------------------
+Style & Design Token Auditor (Hardcoded UI Styles & Inline Style Sprawl)
+------------------------------------------------------------------------
 Detects:
 1. Repeated hardcoded hex colors across multiple UI files (signals missing shared design tokens)
 2. Excessive inline `style={{...}}` concentration inside .tsx/.jsx components

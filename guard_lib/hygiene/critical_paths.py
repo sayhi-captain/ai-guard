@@ -15,6 +15,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from guard_lib.core.config import load_repo_config
 from guard_lib.core.git_utils import is_git_repo, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.models import Violation
 from guard_lib.core.safe_mode import fail_open
 
@@ -106,10 +107,15 @@ def format_critical_context_notice(
     """Format (model_message, user_markdown) injecting invariants before editing a critical file."""
     ids = ", ".join(str(m.get("id", "critical")) for m in matched)
     model_lines = [
-        f"[ai-guard 核心链路保护提示 (B1)] 即将修改核心链路文件 `{rel_path}` (命中清单: {ids})，请严格遵守以下不变量:"
+        f"[ai-guard critical-path guard (B1)] Editing critical-path file `{rel_path}` (matched: {ids}). Follow all invariants strictly:"
     ]
     user_lines = [
-        f"> [!IMPORTANT] **核心链路保护触发**: `{rel_path}` (`{ids}`)",
+        t(
+            "hygiene.critical_paths.user_banner",
+            "> [!IMPORTANT] **Critical-path guard triggered**: `{rel_path}` (`{ids}`)",
+            rel_path=rel_path,
+            ids=ids,
+        ),
         "",
     ]
     for m in matched:
@@ -117,26 +123,53 @@ def format_critical_context_notice(
         owner = str(m.get("owner", "") or "-")
         max_lines = m.get("max_changed_lines")
         invariants = [str(inv) for inv in (m.get("invariants") or []) if str(inv).strip()]
-        tests = [str(t) for t in (m.get("tests") or []) if str(t).strip()]
+        tests = [str(item) for item in (m.get("tests") or []) if str(item).strip()]
         reqs = [str(r) for r in (m.get("require") or []) if str(r).strip()]
 
-        header = f"- **链路 `{cid}`** (Owner: `{owner}`"
+        model_header = f"- **Path `{cid}`** (Owner: `{owner}`"
         if max_lines:
-            header += f", 单次改动建议 ≤ {max_lines} 行"
-        header += ")"
-        model_lines.append(header)
-        user_lines.append(header)
+            model_header += f", recommended max diff <= {max_lines} lines"
+        model_header += ")"
+        model_lines.append(model_header)
+
+        if max_lines:
+            user_header = t(
+                "hygiene.critical_paths.user_entry_with_max",
+                "- **Path `{cid}`** (Owner: `{owner}`, max diff <= {max_lines} lines)",
+                cid=cid,
+                owner=owner,
+                max_lines=max_lines,
+            )
+        else:
+            user_header = t(
+                "hygiene.critical_paths.user_entry",
+                "- **Path `{cid}`** (Owner: `{owner}`)",
+                cid=cid,
+                owner=owner,
+            )
+        user_lines.append(user_header)
 
         for inv in invariants:
-            model_lines.append(f"  - 不变量: {inv}")
-            user_lines.append(f"  - 不变量: {inv}")
+            model_lines.append(f"  - Invariant: {inv}")
+            user_lines.append(
+                t("hygiene.critical_paths.user_invariant", "  - Invariant: {inv}", inv=inv)
+            )
         if tests:
-            t_str = ", ".join(f"`{t}`" for t in tests)
-            model_lines.append(f"  - 必跑关联测试: {t_str}")
-            user_lines.append(f"  - 必跑关联测试: {t_str}")
+            t_str = ", ".join(f"`{item}`" for item in tests)
+            model_lines.append(f"  - Required tests: {t_str}")
+            user_lines.append(
+                t("hygiene.critical_paths.user_tests", "  - Required tests: {tests}", tests=t_str)
+            )
         if reqs:
-            model_lines.append(f"  - 门禁要求: {', '.join(reqs)}")
-            user_lines.append(f"  - 门禁要求: `{', '.join(reqs)}`")
+            req_str = ", ".join(reqs)
+            model_lines.append(f"  - Gate requirements: {req_str}")
+            user_lines.append(
+                t(
+                    "hygiene.critical_paths.user_requirements",
+                    "  - Gate requirements: `{reqs}`",
+                    reqs=req_str,
+                )
+            )
 
     return "\n".join(model_lines), "\n".join(user_lines)
 
@@ -194,10 +227,10 @@ def evaluate_diff_critical_paths(
                     "max_changed_lines": max_lines,
                     "files": files,
                     "message": (
-                        f"【核心链路变更过大】核心链路 `{cid}` 本次改动 {changed_lines} 行 "
-                        f"(超过阈值 {max_lines} 行，涉及 {len(files)} 个文件)"
+                        f"[Oversized critical-path diff] Critical path `{cid}` changed {changed_lines} lines "
+                        f"(exceeds limit of {max_lines} lines across {len(files)} files)"
                     ),
-                    "fix_suggestion": "建议将核心链路改动拆分为更小的原子提交（重构与行为变更分离），便于评审与回滚。",
+                    "fix_suggestion": "Split critical-path changes into smaller atomic commits (separate refactors from behavior changes) for easier review and rollback.",
                 }
             )
 
@@ -210,9 +243,9 @@ def evaluate_diff_critical_paths(
                     "file_path": first_file,
                     "files": files,
                     "message": (
-                        f"【核心链路混杂提交】核心链路 `{cid}` 在同一次变更中同时包含文件重命名 (R) 与逻辑修改 (M/A)"
+                        f"[Mixed critical-path commit] Critical path `{cid}` combines file renames (R) with logic edits (M/A) in one change"
                     ),
-                    "fix_suggestion": "请先单独提交重命名/格式化重构，再提交业务逻辑变更，保持 Diff 清晰可审。",
+                    "fix_suggestion": "Commit pure renames/formatting separately before applying business logic changes to keep diffs reviewable.",
                 }
             )
 
@@ -324,7 +357,13 @@ def verify_critical_paths_receipt(
 
         if not ran_tests and not executed_files and not executed_classes:
             failures.append(
-                f"核心链路 `{cid}` 要求推送前执行关联测试 ({', '.join(test_globs) or '任意匹配测试'})，但当前验证凭证未执行任何测试 (mode={mode or 'missing'})。"
+                t(
+                    "hygiene.critical_paths.receipt_no_tests",
+                    "Critical path `{cid}` requires running related tests ({tests}) before push, but the current verify receipt ran no tests (mode={mode}).",
+                    cid=cid,
+                    tests=", ".join(test_globs) or t("hygiene.critical_paths.any_matching_test", "any matching test"),
+                    mode=mode or "missing",
+                )
             )
             continue
 
@@ -342,7 +381,13 @@ def verify_critical_paths_receipt(
                         break
             if not matched_test:
                 failures.append(
-                    f"核心链路 `{cid}` 改动必须运行匹配 {test_globs} 的单测；当前凭证已执行测试为 {executed_classes or executed_files or ['(无)']}。"
+                    t(
+                        "hygiene.critical_paths.receipt_missing_match",
+                        "Changes to critical path `{cid}` must execute unit tests matching {test_globs}; current receipt ran {executed}.",
+                        cid=cid,
+                        test_globs=test_globs,
+                        executed=executed_classes or executed_files or [t("hygiene.critical_paths.none", "(none)")],
+                    )
                 )
 
     return len(failures) == 0, failures

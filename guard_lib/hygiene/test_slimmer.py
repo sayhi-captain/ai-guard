@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-Test Slimmer (测试瘦身全仓扫描)
---------------------------------
+Test Slimmer (Repository-Wide Java Test Audit)
+----------------------------------------------
 Scans *Test.java / *Tests.java / *IT.java for:
 - Trivial / assertion-free / tautology tests (AI-HYGIENE-001)
 - Disabled / commented / skipped tests (AI-HYGIENE-005)

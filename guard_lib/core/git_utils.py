@@ -9,6 +9,7 @@ import sys
 from typing import Any, Dict, List, Optional, Set
 
 from guard_lib import BASE_DIR
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.core.stack_detector import detect_repo_stack, parse_version_tuple  # noqa: F401
 
@@ -114,7 +115,7 @@ def is_guard_fixture_path(path: str) -> bool:
 
 
 def get_git_context(repo_path: Optional[str] = None) -> Dict[str, str]:
-    """获取指定 Git 仓库上下文 (带进程内缓存，使用 git -C 精准获取目标仓库信息)"""
+    """Resolve Git repository context via `git -C` with in-process caching."""
     target_repo = os.path.abspath(repo_path) if repo_path else os.getcwd()
     if target_repo in _GIT_CONTEXT_CACHE:
         return _GIT_CONTEXT_CACHE[target_repo]
@@ -152,9 +153,9 @@ def get_git_context(repo_path: Optional[str] = None) -> Dict[str, str]:
 
 def detect_git_conflict_state(repo_path: Optional[str] = None) -> Optional[str]:
     """
-    实时检测当前 Git 工作区是否处于冲突解决或分支集成状态（不使用缓存，兼容 git worktree）。
-    返回状态标识（如 MERGE_HEAD / REBASE_HEAD / REBASE / CHERRY_PICK_HEAD / REVERT_HEAD / UNMERGED_CONFLICT），
-    若为正常状态则返回 None。
+    Detect whether the Git worktree is currently in a conflict-resolution or branch-integration state
+    (uncached, git worktree compatible). Returns a state marker (MERGE_HEAD / REBASE_HEAD / REBASE /
+    CHERRY_PICK_HEAD / REVERT_HEAD / UNMERGED_CONFLICT) or None when clean.
     """
     try:
         if repo_path:
@@ -201,7 +202,7 @@ def detect_git_conflict_state(repo_path: Optional[str] = None) -> Optional[str]:
 
 
 def is_merge_commit(commit_ref: str = "HEAD", repo_path: Optional[str] = None) -> bool:
-    """判断指定提交是否为包含 2 个及以上父提交的合并提交。"""
+    """Return True if the specified commit is a merge commit with 2 or more parents."""
     try:
         cmd_prefix = ["git"]
         if repo_path:
@@ -227,9 +228,9 @@ def detect_repo_java_stack(repo_path: Optional[str] = None) -> Dict[str, Any]:
 
 def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
     """
-    加载 .guardignore 排除规则。
-    1. 仓库级配置仅从 Git HEAD:.guardignore 读取，未跟踪文件不生效；
-    2. 严格拦截并剔除 '*'、'**'、'*.*' 等全量通配排除规则。
+    Load .guardignore exclusion rules.
+    1. Repo-level rules are read only from Git HEAD:.guardignore; untracked files are ignored.
+    2. Wildcard-all patterns ('*', '**', '*.*', '/*', '/**') are blocked and discarded.
     """
     raw_patterns = []
     global_ignore = os.path.join(BASE_DIR, ".guardignore")
@@ -259,7 +260,10 @@ def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
             local_ignore = os.path.join(target_repo, ".guardignore")
             if os.path.isfile(local_ignore) and os.path.abspath(local_ignore) != os.path.abspath(global_ignore):
                 print(
-                    "[ai-guard] ⚠️  [安全提示] 检测到未跟踪的仓库级 .guardignore 文件。为防范越权绕过，未提交至 Git 的规则不生效。",
+                    t(
+                        "core.git_utils.untracked_guardignore",
+                        "[ai-guard] ⚠️  [Security Notice] Untracked repository .guardignore detected. Uncommitted ignore rules are not applied to prevent unauthorized bypass.",
+                    ),
                     file=sys.stderr,
                 )
     except OSError as exc:
@@ -270,7 +274,11 @@ def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
         pat_clean = pat.strip()
         if pat_clean in {"*", "**", "*.*", "/*", "/**"}:
             print(
-                f"[ai-guard] ⚠️  [安全拦截] .guardignore 中严禁使用 '{pat_clean}' 通配符全量排除仓库文件，该规则已被自动作废。",
+                t(
+                    "core.git_utils.wildcard_guardignore_blocked",
+                    "[ai-guard] ⚠️  [Security Block] Wildcard '{pattern}' in .guardignore is forbidden to prevent excluding all repository files; rule ignored.",
+                    pattern=pat_clean,
+                ),
                 file=sys.stderr,
             )
             continue
@@ -281,8 +289,8 @@ def load_guardignore(repo_path: Optional[str] = None) -> List[str]:
 
 def is_ignored(file_path: str, ignore_patterns: List[str], repo_root: Optional[str] = None) -> bool:
     """
-    判断文件路径是否被 .guardignore 规则排除。
-    支持以 '/' 开头锚定仓库根目录，避免误伤深层同名包或文件。
+    Return True if file_path matches any .guardignore pattern.
+    Patterns starting with '/' are anchored to the repository root.
     """
     if not ignore_patterns:
         return False

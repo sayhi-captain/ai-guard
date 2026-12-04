@@ -16,6 +16,7 @@ if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from guard_lib import VERSION
+from guard_lib.core.i18n import t
 from guard_lib.hygiene.release_gate import (
     generate_rollback_plan,
     run_release_checks,
@@ -25,29 +26,32 @@ from guard_lib.packs import parse_pack_selection
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=f"guard-release v{VERSION} - 程序化发版硬门禁与回滚快照")
+    parser = argparse.ArgumentParser(description=f"guard-release v{VERSION} - Programmatic release gate and rollback snapshots")
     sub = parser.add_subparsers(dest="subcommand", required=True)
 
-    sp_check = sub.add_parser("check", help="执行发版前置硬检查")
-    sp_check.add_argument("--dir", type=str, default=".", help="目标仓库路径")
-    sp_check.add_argument("--version", type=str, default="", help="预期发布版本号")
-    sp_check.add_argument("--packs", type=str, default=None, help="启用的规则包")
-    sp_check.add_argument("--no-strict", action="store_true", help="仅阻断 ERROR，放行 strict_upgrade WARN")
-    sp_check.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+    sp_check = sub.add_parser("check", help="Run pre-release hard gate checks")
+    sp_check.add_argument("--dir", type=str, default=".", help="Target repository path")
+    sp_check.add_argument("--version", type=str, default="", help="Expected release version")
+    sp_check.add_argument("--packs", type=str, default=None, help="Enabled rule packs")
+    sp_check.add_argument("--no-strict", action="store_true", help="Block ERROR only; allow strict_upgrade WARN")
+    sp_check.add_argument("--json", action="store_true", help="Output result as JSON")
 
-    sp_snap = sub.add_parser("snapshot", help="保存当前版本与关键配置快照以便快速回滚")
-    sp_snap.add_argument("--dir", type=str, default=".", help="目标仓库路径")
-    sp_snap.add_argument("--label", type=str, default="", help="快照标签")
-    sp_snap.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+    sp_snap = sub.add_parser("snapshot", help="Save current version and key config snapshot for quick rollback")
+    sp_snap.add_argument("--dir", type=str, default=".", help="Target repository path")
+    sp_snap.add_argument("--label", type=str, default="", help="Snapshot label")
+    sp_snap.add_argument("--json", action="store_true", help="Output result as JSON")
 
-    sp_rb = sub.add_parser("rollback-plan", help="生成基于最近快照的回滚指令")
-    sp_rb.add_argument("--dir", type=str, default=".", help="目标仓库路径")
-    sp_rb.add_argument("--json", action="store_true", help="输出 JSON 格式结果")
+    sp_rb = sub.add_parser("rollback-plan", help="Generate rollback commands from the latest snapshot")
+    sp_rb.add_argument("--dir", type=str, default=".", help="Target repository path")
+    sp_rb.add_argument("--json", action="store_true", help="Output result as JSON")
 
     args = parser.parse_args()
     target_dir = os.path.abspath(args.dir)
     if not os.path.isdir(target_dir):
-        print(f"Error: Directory not found: {target_dir}", file=sys.stderr)
+        print(
+            t("bin.release.dir_not_found", "Error: Directory not found: {path}", path=target_dir),
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     if args.subcommand == "check":
@@ -67,13 +71,18 @@ def main() -> None:
             print(json.dumps(res, indent=2, ensure_ascii=False))
         else:
             print("======================================================================")
-            print(f"  🚦 AI Local Guard 发版硬门禁检查 (v{VERSION})")
+            print(f"  🚦 {t('bin.release.check_banner', 'AI Local Guard Release Gate Check (v{version})', version=VERSION)}")
             print("======================================================================")
-            print(f"  目标目录: {res['repo_path']} (版本: {res.get('target_version') or '-'})")
+            print(
+                f"  {t('bin.release.target_dir', 'Target Repo: {repo_path} (version: {version})', repo_path=res['repo_path'], version=res.get('target_version') or '-')}"
+            )
             for c in res["checks"]:
                 print(f"  [{c['status']}] {c['name']}: {c['detail']}")
             print("======================================================================")
-            print("  🎉 发版门禁通过！" if res["passed"] else "  🚫 发版门禁未通过，已阻断发布！")
+            if res["passed"]:
+                print(f"  🎉 {t('bin.release.passed', 'Release gate passed!')}")
+            else:
+                print(f"  🚫 {t('bin.release.blocked', 'Release gate failed; release blocked!')}")
         sys.exit(0 if res["passed"] else 1)
 
     if args.subcommand == "snapshot":
@@ -83,8 +92,10 @@ def main() -> None:
             out["snapshot_path"] = snap.get("_path")
             print(json.dumps(out, indent=2, ensure_ascii=False))
         else:
-            print(f"✅ 已保存发版快照: {snap.get('_path')}")
-            print(f"   版本: {snap.get('version') or '-'} | SHA: {snap.get('sha') or '-'} | 文件数: {len(snap.get('files', {}))}")
+            print(f"✅ {t('bin.release.snapshot_saved', 'Saved release snapshot: {path}', path=snap.get('_path'))}")
+            print(
+                f"   {t('bin.release.snapshot_meta', 'Version: {version} | SHA: {sha} | Files: {count}', version=snap.get('version') or '-', sha=snap.get('sha') or '-', count=len(snap.get('files', {})))}"
+            )
         sys.exit(0)
 
     # rollback-plan
@@ -96,12 +107,18 @@ def main() -> None:
             print(f"ℹ️ {plan.get('message')}")
         else:
             tgt = plan["rollback_target"]
-            print(f"# ⏪ 回滚预案 (目标快照: {tgt.get('label')} @ {tgt.get('timestamp')})")
-            print(f"- 目标版本: `{tgt.get('version') or '-'}` | 提交 SHA: `{tgt.get('sha') or '-'}`")
+            print(
+                f"# ⏪ {t('bin.release.rollback_title', 'Rollback Plan (Target Snapshot: {label} @ {timestamp})', label=tgt.get('label'), timestamp=tgt.get('timestamp'))}"
+            )
+            print(
+                f"- {t('bin.release.rollback_target', 'Target Version: `{version}` | Commit SHA: `{sha}`', version=tgt.get('version') or '-', sha=tgt.get('sha') or '-')}"
+            )
             if plan.get("changed_config_files"):
-                print(f"- 变动配置文件: {', '.join(plan['changed_config_files'])}")
+                print(
+                    f"- {t('bin.release.rollback_changed_configs', 'Changed Config Files: {files}', files=', '.join(plan['changed_config_files']))}"
+                )
             for cmd in plan.get("commands", []):
-                print(f"- 执行命令: `{cmd}`")
+                print(f"- {t('bin.release.rollback_command', 'Run Command: `{cmd}`', cmd=cmd)}")
     sys.exit(0)
 
 

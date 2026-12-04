@@ -11,14 +11,15 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from guard_lib import BASE_DIR, VERSION
 from guard_lib.core.audit import MAX_LOG_SIZE_BYTES, classify_audit_source, get_audit_dir
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 from guard_lib.packs import get_frozen_rules, get_rule_catalog, get_rule_pack_map, get_unsuppressible_rules
 
-WARN_LOG_SIZE_BYTES = 5 * 1024 * 1024  # 5MB 提示阈值
+WARN_LOG_SIZE_BYTES = 5 * 1024 * 1024  # 5MB warning threshold
 
 
 def parse_since(since_str: str) -> Optional[datetime.datetime]:
-    """解析 --since 参数 (支持 30m, 24h, 7d, 2w, YYYY-MM-DD, YYYY-MM-DD HH:MM:SS)"""
+    """Parse --since argument (supports 30m, 24h, 7d, 2w, YYYY-MM-DD, YYYY-MM-DD HH:MM:SS)."""
     if not since_str:
         return None
     s = since_str.strip().lower()
@@ -253,10 +254,10 @@ def get_audit_log_stats(audit_dir: Optional[str] = None) -> Dict[str, Any]:
     large_logs: List[str] = []
 
     for filename, label in [
-        ("interceptions.jsonl", "拦截事件"),
-        ("bypasses.jsonl", "豁免/绕过"),
-        ("lessons.jsonl", "人工踩坑"),
-        ("agent_hooks.jsonl", "Agent 编辑期护栏"),
+        ("interceptions.jsonl", t("core.audit.log_label_interceptions", "Interceptions")),
+        ("bypasses.jsonl", t("core.audit.log_label_bypasses", "Bypasses / Suppressions")),
+        ("lessons.jsonl", t("core.audit.log_label_lessons", "Manual Lessons")),
+        ("agent_hooks.jsonl", t("core.audit.log_label_agent_hooks", "Agent Edit Hooks")),
     ]:
         full = os.path.join(target_dir, filename)
         exists = os.path.isfile(full)
@@ -450,26 +451,28 @@ def analyze_audit(
         is_unsup = rule_id in unsuppressible_rules
 
         status_code = "healthy"
-        status_label = "正常"
+        status_label = t("core.audit.status_healthy", "Healthy")
         if dev_bc > 0:
             if is_frozen:
                 status_code = "frozen_bypass"
-                status_label = "⚠️ 关键红线被绕过"
+                status_label = t("core.audit.status_frozen_bypass", "⚠️ Core redline bypassed")
                 frozen_bypass_alerts.append(
                     {"rule_id": rule_id, "pack": pack_name, "count": dev_bc}
                 )
             elif ratio >= 30.0:
                 status_code = "overly_strict"
-                status_label = "🚨 疑似过严 / 误报率偏高"
+                status_label = t(
+                    "core.audit.status_overly_strict", "🚨 Potentially overly strict / high FP"
+                )
                 overly_strict_candidates.append(
                     {"rule_id": rule_id, "pack": pack_name, "count": dev_bc, "ratio": ratio}
                 )
             else:
                 status_code = "occasional_bypass"
-                status_label = "⚡ 存在偶尔豁免"
+                status_label = t("core.audit.status_occasional_bypass", "⚡ Occasional bypass")
         elif rel_bc > 0 and ic == 0:
             status_code = "release_only"
-            status_label = "ℹ️ 仅 release 合并带入"
+            status_label = t("core.audit.status_release_only", "ℹ️ Release merge only")
 
         cat_entry = catalog_by_id.get(rule_id, {})
         rule_matrix.append(
@@ -698,7 +701,12 @@ def build_promote_lesson(
     md_lines = [f"- **{tag} (`{rule_id}`)**: {latest.get('summary', '')}"]
     if len(summaries) > 1:
         md_lines.append(
-            f"  - 历史复发记录 ({len(summaries)} 次): " + " | ".join(summaries[-3:])
+            t(
+                "core.audit.promote_history",
+                "  - Recurrence history ({count} times): {summaries}",
+                count=len(summaries),
+                summaries=" | ".join(summaries[-3:]),
+            )
         )
     markdown_snippet = "\n".join(md_lines)
 
@@ -707,13 +715,13 @@ def build_promote_lesson(
         [
             "{",
             f'    "id": "{rule_id}",',
-            f'    "name": "{tag} 防护规则",',
-            '    "severity": "WARN",  # 验证稳定后可升级为 "ERROR"',
+            f'    "name": "{tag} guard rule",',
+            '    "severity": "WARN",  # Upgrade to "ERROR" after verifying stability',
             '    "file_types": [".java"],',
             '    "patterns": [',
-            f'        (r"<替换为精准正则>", "【自动沉淀红线】{escaped_summary}"),',
+            f'        (r"<replace-with-precise-regex>", "[Auto-promoted rule] {escaped_summary}"),',
             "    ],",
-            '    "fix": "请按规范修复并在 tests/run-tests.sh 中补充正反例测试。",',
+            '    "fix": "Fix per engineering guidelines and add positive/negative tests in tests/run-tests.sh.",',
             "},",
         ]
     )
@@ -721,16 +729,16 @@ def build_promote_lesson(
     local_pack_json = json.dumps(
         {
             "name": rule_id_slug.lower(),
-            "description": f"仓库本地沉淀规则: {tag}",
+            "description": f"Repository local rule: {tag}",
             "rules": [
                 {
                     "id": rule_id,
-                    "name": f"{tag} 防护规则",
+                    "name": f"{tag} guard rule",
                     "severity": "WARN",
                     "strict_upgrade": False,
                     "file_types": [".java"],
-                    "patterns": [["<替换为精准正则>", f"【自动沉淀红线】{latest.get('summary', '')}"]],
-                    "fix": "请按规范修复并在仓库测试中补充验证。",
+                    "patterns": [["<replace-with-precise-regex>", f"[Auto-promoted rule] {latest.get('summary', '')}"]],
+                    "fix": "Fix per engineering guidelines and add repository test coverage.",
                     "stage": "experimental",
                 }
             ],
@@ -740,19 +748,37 @@ def build_promote_lesson(
     )
 
     full_lines = [
-        f"# 🚀 规则沉淀模板: `{tag}` (累计 {len(matched)} 次, scope={scope})",
+        t(
+            "core.audit.promote_title",
+            "# 🚀 Rule Promotion Template: `{tag}` ({count} occurrences, scope={scope})",
+            tag=tag,
+            count=len(matched),
+            scope=scope,
+        ),
         "",
-        f"## 1. 写入规范文档 (`AGENTS.md` / `{target_rule_doc}` / `rules/core/REVIEW-CHECKLIST.md`)",
+        t(
+            "core.audit.promote_step1",
+            "## 1. Add to engineering rules (`AGENTS.md` / `{doc}` / `rules/core/REVIEW-CHECKLIST.md`)",
+            doc=target_rule_doc,
+        ),
         "```markdown",
         markdown_snippet,
         "```",
         "",
-        f"## 2. 推荐：直接落地为仓库本地规则包 (`.ai-guard/packs/{rule_id_slug.lower()}.json`，无需改动核心代码)",
+        t(
+            "core.audit.promote_step2",
+            "## 2. Recommended: Add as repository local rule pack (`.ai-guard/packs/{slug}.json`, no core changes needed)",
+            slug=rule_id_slug.lower(),
+        ),
         "```json",
         local_pack_json,
         "```",
         "",
-        f"## 3. 或固化为全局静态规则骨架 (`{target_pack_dir}/`)",
+        t(
+            "core.audit.promote_step3",
+            "## 3. Or promote into global static rule pack (`{pack_dir}/`)",
+            pack_dir=target_pack_dir,
+        ),
         "```python",
         python_snippet,
         "```",
@@ -818,8 +844,11 @@ def evaluate_lesson_staleness(
             if matched_files:
                 item["effective_status"] = "needs_review"
                 item["stale_changed_files"] = matched_files[:10]
-                item["stale_reason"] = (
-                    f"关联源码自 `{commit[:8]}` 后已发生变动 ({', '.join(matched_files[:3])})，建议复核该结论是否仍适用"
+                item["stale_reason"] = t(
+                    "core.audit.lesson_stale_reason",
+                    "Related source files changed since `{commit}` ({files}); verify whether this lesson still applies",
+                    commit=commit[:8],
+                    files=", ".join(matched_files[:3]),
                 )
         enriched.append(item)
     return enriched
@@ -1014,28 +1043,91 @@ def generate_markdown_report(
     def p(text: str = "") -> None:
         lines.append(text)
 
-    p(f"# 🛡️ AI Local Guard 运行巡检与规则健康度报告 (v{VERSION})")
+    p(
+        t(
+            "core.audit.report_title",
+            "# 🛡️ AI Local Guard Audit & Rule Health Report (v{version})",
+            version=VERSION,
+        )
+    )
     p()
-    p(f"- **巡检基准目录**: `{BASE_DIR}` (审计目录: `{target_dir}`)")
+    p(
+        t(
+            "core.audit.report_base_dir",
+            "- **Base directory**: `{base_dir}` (audit dir: `{audit_dir}`)",
+            base_dir=BASE_DIR,
+            audit_dir=target_dir,
+        )
+    )
     if since_str and since_cutoff:
-        p(f"- **时间窗口过滤**: `--since {since_str}` (起始时间: `{since_cutoff.strftime('%Y-%m-%d %H:%M:%S')}`)")
-    p(f"- **总拦截事件数**: {len(interceptions)} 次")
-    p(f"- **人工绕过 (Bypass) 数**: {len(bypasses)} 次 (业务分支: {len(dev_bypasses)} 次 / release 分支带入: {len(release_no_verify)} 次)")
-    p(f"- **人工 Review 踩坑记录数**: {len(lessons)} 条")
+        p(
+            t(
+                "core.audit.report_since",
+                "- **Time window**: `--since {since}` (cutoff: `{cutoff}`)",
+                since=since_str,
+                cutoff=since_cutoff.strftime("%Y-%m-%d %H:%M:%S"),
+            )
+        )
+    p(
+        t(
+            "core.audit.report_interceptions",
+            "- **Total interceptions**: {count}",
+            count=len(interceptions),
+        )
+    )
+    p(
+        t(
+            "core.audit.report_bypasses",
+            "- **Manual bypasses**: {total} (feature branches: {dev} / release merges: {release})",
+            total=len(bypasses),
+            dev=len(dev_bypasses),
+            release=len(release_no_verify),
+        )
+    )
+    p(
+        t(
+            "core.audit.report_lessons",
+            "- **Manual review lessons**: {count}",
+            count=len(lessons),
+        )
+    )
     if filtered_test > 0:
-        p(f"- **已自动剥离测试/临时目录噪声**: {filtered_test} 条 (`source=test`，如需查看请加 `--include-test`)")
+        p(
+            t(
+                "core.audit.report_filtered_test",
+                "- **Auto-filtered test/temp noise**: {count} (`source=test`; pass `--include-test` to inspect)",
+                count=filtered_test,
+            )
+        )
     p()
 
     large_logs = get_audit_log_stats(target_dir)["large_logs"]
     if large_logs:
-        p(f"> ⚠️ **日志体积提示**: 检测到审计日志文件较大: {', '.join(large_logs)}。建议执行 `guard-audit --clear-logs` 安全归档历史日志。")
+        p(
+            t(
+                "core.audit.report_large_logs",
+                "> ⚠️ **Log size notice**: Large audit logs detected: {logs}. Run `guard-audit --clear-logs` to archive safely.",
+                logs=", ".join(large_logs),
+            )
+        )
         p()
 
     if not interceptions and not bypasses and not lessons and not review_runs and not feedbacks:
         if since_str:
-            p(f"ℹ️ 在指定时间窗口 (`--since {since_str}`) 内暂无拦截、绕过或踩坑记录。")
+            p(
+                t(
+                    "core.audit.report_empty_since",
+                    "ℹ️ No interceptions, bypasses, or lessons recorded within `--since {since}`.",
+                    since=since_str,
+                )
+            )
         else:
-            p("ℹ️ 暂无拦截与绕过日志记录（目前尚无违规提交行为，或刚完成全新部署）。")
+            p(
+                t(
+                    "core.audit.report_empty_all",
+                    "ℹ️ No interception or bypass logs yet (no violations recorded or freshly deployed).",
+                )
+            )
         return "\n".join(lines)
 
     rule_intercept_count = Counter([r.get("rule_id", "UNKNOWN") for r in interceptions])
@@ -1053,9 +1145,14 @@ def generate_markdown_report(
     frozen_bypass_alerts: List[Tuple[str, int]] = []
 
     if all_rules:
-        p("## 一、 规则执行统计矩阵")
+        p(t("core.audit.report_sec1", "## 1. Rule Execution Matrix"))
         p()
-        p("| 规则编号 (Rule ID) | 所属包 | 拦截次数 | 业务绕过 | release带入 | 业务豁免率 | 状态评估 |")
+        p(
+            t(
+                "core.audit.report_matrix_header",
+                "| Rule ID | Pack | Intercepts | Dev Bypasses | Release Merges | Dev Bypass Rate | Health Status |",
+            )
+        )
         p("| :--- | :---: | :---: | :---: | :---: | :---: | :--- |")
 
         for rule_id in all_rules:
@@ -1066,65 +1163,160 @@ def generate_markdown_report(
             total = ic + dev_bc
             ratio = (dev_bc / total * 100) if total > 0 else 0.0
 
-            status = "正常"
+            status = t("core.audit.status_healthy", "Healthy")
             if dev_bc > 0:
                 if rule_id in frozen_rules:
-                    status = "⚠️ 关键红线被绕过"
+                    status = t("core.audit.status_frozen_bypass", "⚠️ Core redline bypassed")
                     frozen_bypass_alerts.append((rule_id, dev_bc))
                 elif ratio >= 30:
-                    status = "🚨 疑似过严 / 误报率偏高"
+                    status = t(
+                        "core.audit.status_overly_strict", "🚨 Potentially overly strict / high FP"
+                    )
                     overly_strict_candidates.append((rule_id, dev_bc, ratio))
                 else:
-                    status = "⚡ 存在偶尔豁免"
+                    status = t("core.audit.status_occasional_bypass", "⚡ Occasional bypass")
             elif rel_bc > 0:
-                status = "ℹ️ 仅 release 合并带入"
+                status = t("core.audit.status_release_only", "ℹ️ Release merge only")
 
             p(f"| `{rule_id}` | `{pack_name}` | {ic} | {dev_bc} | {rel_bc} | {ratio:.1f}% | {status} |")
         p()
 
     if bypasses:
-        p("## 二、 最近人工绕过 (Bypass) 明细追溯")
+        p(t("core.audit.report_sec2", "## 2. Recent Manual Bypass Details"))
         p()
-        p("人工绕过通常表明：**代码可能包含特殊场景、规则精度存在误报、或者是存量代码兼容。**")
+        p(
+            t(
+                "core.audit.report_sec2_intro",
+                "Manual bypasses usually indicate **special cases, potential rule false positives, or legacy code compatibility.**",
+            )
+        )
         p()
+        release_noise_tag = t(
+            "core.audit.report_release_noise_tag", " [release merge carry-over]"
+        )
         for idx, b in enumerate(bypasses[-5:], 1):
             branch = b.get("branch")
-            noise_tag = " [release 合并历史带入]" if b in release_no_verify else ""
-            p(f"### {idx}. 规则 `{b.get('rule_id')}` (绕过时间: {b.get('timestamp')}){noise_tag}")
-            p(f"- **涉及仓库**: `{b.get('repo_path')}` (分支: `{branch}`)")
-            p(f"- **目标文件**: `{b.get('file_path')}:{b.get('line_no')}`")
-            p(f"- **被放行代码**: `{b.get('line_content')}`")
-            p(f"- **豁免原因**: `{b.get('bypass_reason')}`")
+            noise_tag = release_noise_tag if b in release_no_verify else ""
+            p(
+                t(
+                    "core.audit.report_bypass_item_header",
+                    "### {idx}. Rule `{rule_id}` (bypassed at: {ts}){noise_tag}",
+                    idx=idx,
+                    rule_id=b.get("rule_id"),
+                    ts=b.get("timestamp"),
+                    noise_tag=noise_tag,
+                )
+            )
+            p(
+                t(
+                    "core.audit.report_bypass_repo",
+                    "- **Repository**: `{repo}` (branch: `{branch}`)",
+                    repo=b.get("repo_path"),
+                    branch=branch,
+                )
+            )
+            p(
+                t(
+                    "core.audit.report_bypass_file",
+                    "- **Target file**: `{file_path}:{line_no}`",
+                    file_path=b.get("file_path"),
+                    line_no=b.get("line_no"),
+                )
+            )
+            p(
+                t(
+                    "core.audit.report_bypass_code",
+                    "- **Allowed code**: `{code}`",
+                    code=b.get("line_content"),
+                )
+            )
+            p(
+                t(
+                    "core.audit.report_bypass_reason",
+                    "- **Bypass reason**: `{reason}`",
+                    reason=b.get("bypass_reason"),
+                )
+            )
             p()
 
-    p("## 三、 规则自优化与风险决策建议")
+    p(t("core.audit.report_sec3", "## 3. Rule Optimization & Risk Recommendations"))
     p()
     if frozen_bypass_alerts:
-        p("### 🚫 关键核心红线风险警报 (不可放宽规则)")
+        p(t("core.audit.report_frozen_heading", "### 🚫 Core Redline Alerts (Do Not Relax)"))
         for rule_id, count in frozen_bypass_alerts:
-            p(f"- ⚠️ **规则 `{rule_id}` 被人工绕过了 {count} 次！**")
-            p("  > **决策指导**: 该规则属于核心安全防线，**绝对禁止降低安全基线**！请人工复核对应代码。")
+            p(
+                t(
+                    "core.audit.report_frozen_item",
+                    "- ⚠️ **Rule `{rule_id}` was manually bypassed {count} time(s)!**",
+                    rule_id=rule_id,
+                    count=count,
+                )
+            )
+            p(
+                t(
+                    "core.audit.report_frozen_guidance",
+                    "  > **Guidance**: This rule is a core security redline. **Never weaken it**; review the bypassed code manually.",
+                )
+            )
         p()
 
     if overly_strict_candidates:
-        p("### 🛠️ 建议微调优化的弹性规则 (疑似过严/误报)")
+        p(
+            t(
+                "core.audit.report_strict_heading",
+                "### 🛠️ Candidate Rules to Tune (Potentially Overly Strict)",
+            )
+        )
         for rule_id, count, ratio in overly_strict_candidates:
-            p(f"- 🔧 **规则 `{rule_id}` 豁免率高达 {ratio:.1f}% (绕过 {count} 次)**")
-            p("  > **优化思路**: 检查被绕过的代码行是否属于单元测试、纯注释或特定合法写法，调整边界后运行 `tests/run-tests.sh`。")
+            p(
+                t(
+                    "core.audit.report_strict_item",
+                    "- 🔧 **Rule `{rule_id}` has a {ratio:.1f}% bypass rate ({count} bypasses)**",
+                    rule_id=rule_id,
+                    ratio=ratio,
+                    count=count,
+                )
+            )
+            p(
+                t(
+                    "core.audit.report_strict_guidance",
+                    "  > **Suggestion**: Inspect bypassed lines for tests, comments, or valid idioms, refine rule boundaries, and run `tests/run-tests.sh`.",
+                )
+            )
         p()
 
     if not frozen_bypass_alerts and not overly_strict_candidates:
-        p("✅ **当前所有规则运行健康**，未发现规则过严或核心红线异常绕过现象。")
+        p(
+            t(
+                "core.audit.report_all_healthy",
+                "✅ **All rules are operating healthily**; no overly strict rules or core redline bypasses detected.",
+            )
+        )
         p()
 
     clusters = compute_repeated_clusters(interceptions, bypasses, lessons, rule_pack_map)
-    p("## 四、 高频重复踩坑聚簇 (≥2 次自动沉淀建议)")
+    p(
+        t(
+            "core.audit.report_sec4",
+            "## 4. Repeated Pitfall Clusters (>=2 Occurrences Promotion Candidates)",
+        )
+    )
     p()
     if not clusters["repeated_rules"] and not clusters["repeated_lessons"]:
-        p("ℹ️ 当前时间窗口内暂未出现累计 ≥ 2 次的重复踩坑聚簇。")
+        p(
+            t(
+                "core.audit.report_no_clusters",
+                "ℹ️ No repeated pitfall clusters (>= 2 occurrences) in the current window.",
+            )
+        )
     else:
         if clusters["repeated_rules"]:
-            p("### 1. 静态规则高频复发 (AI 习惯性反复踩坑)")
+            p(
+                t(
+                    "core.audit.report_repeated_rules_heading",
+                    "### 1. Recurring Static Rule Triggers",
+                )
+            )
             for item in clusters["repeated_rules"]:
                 repos_str = ", ".join(item["repos"]) if item["repos"] else "-"
                 if item["pack"] in ("core", "common"):
@@ -1134,14 +1326,30 @@ def generate_markdown_report(
                 else:
                     target_doc = "rules/team/"
                 p(
-                    f"- 🔥 **`{item['rule_id']}`** (`{item['pack']}`) 累计触发 **{item['count']}** 次 (涉及仓库: `{repos_str}`)"
+                    t(
+                        "core.audit.report_repeated_rule_item",
+                        "- 🔥 **`{rule_id}`** (`{pack}`) triggered **{count}** times (repos: `{repos}`)",
+                        rule_id=item["rule_id"],
+                        pack=item["pack"],
+                        count=item["count"],
+                        repos=repos_str,
+                    )
                 )
                 p(
-                    f"  > **沉淀动作**: 建议将该约束置顶强化至对应仓库 `AGENTS.md` 地图与 `{target_doc}` 规范条目，并检查是否已在编辑期启用 `guard-agent-hook`。"
+                    t(
+                        "core.audit.report_repeated_rule_action",
+                        "  > **Action**: Reinforce this constraint in the repo's `AGENTS.md` and `{target_doc}`, and verify `guard-agent-hook` is enabled during edits.",
+                        target_doc=target_doc,
+                    )
                 )
             p()
         if clusters["repeated_lessons"]:
-            p("### 2. 人工/Review 踩坑记录达到沉淀阈值 (≥2 次 → 建议升级为硬规则)")
+            p(
+                t(
+                    "core.audit.report_repeated_lessons_heading",
+                    "### 2. Manual/Review Lessons Reaching Promotion Threshold (>=2 -> Hard Rule)",
+                )
+            )
             for item in clusters["repeated_lessons"]:
                 if item["scope"] in ("core", "common"):
                     target_dir = "guard_lib/packs/core/"
@@ -1153,35 +1361,76 @@ def generate_markdown_report(
                     target_dir = "guard_lib/packs/team/"
                     target_rules_dir = "rules/team/"
                 p(
-                    f"- 📌 标签 **`{item['tag']}`** (`scope={item['scope']}`) 已重复出现 **{item['count']}** 次！最新摘要: {item['latest_summary']}"
+                    t(
+                        "core.audit.report_repeated_lesson_item",
+                        "- 📌 Tag **`{tag}`** (`scope={scope}`) recurred **{count}** times! Latest summary: {summary}",
+                        tag=item["tag"],
+                        scope=item["scope"],
+                        count=item["count"],
+                        summary=item["latest_summary"],
+                    )
                 )
                 p(
-                    f"  > **沉淀动作**: 符合“同类问题 ≥2 次立刻固化”原则，请将其抽象为 `{target_dir}` 静态规则或写入 `{target_rules_dir}` 与 `REVIEW-CHECKLIST.md`。"
+                    t(
+                        "core.audit.report_repeated_lesson_action",
+                        "  > **Action**: Per the >=2x promotion rule, codify this into `{target_dir}` or add it to `{target_rules_dir}` and `REVIEW-CHECKLIST.md`.",
+                        target_dir=target_dir,
+                        target_rules_dir=target_rules_dir,
+                    )
                 )
             p()
 
     if review_runs or feedbacks:
-        p("## 五、 Review 收敛效率与人工处置噪声分布")
+        p(t("core.audit.report_sec5", "## 5. Review Convergence & Human Disposition Noise"))
         p()
         if review_runs:
             rc = compute_review_convergence_stats(review_runs)
             p(
-                f"- **Review 轮次统计**: 共记录 **{rc['total_runs']}** 轮 | 收敛周期 **{rc['converged_cycles']}** 次 | "
-                f"平均 `cycles-to-pass`: **{rc['avg_cycles_to_pass']}** | 峰值轮次: **{rc['max_round']}** | 超限告警轮次(≥3轮): **{rc['over_limit_runs']}**"
+                t(
+                    "core.audit.report_review_runs",
+                    "- **Review rounds**: **{total_runs}** total | **{converged_cycles}** converged | avg `cycles-to-pass`: **{avg_cycles}** | max round: **{max_round}** | over-limit (>=3): **{over_limit}**",
+                    total_runs=rc["total_runs"],
+                    converged_cycles=rc["converged_cycles"],
+                    avg_cycles=rc["avg_cycles_to_pass"],
+                    max_round=rc["max_round"],
+                    over_limit=rc["over_limit_runs"],
+                )
             )
         if feedbacks:
             fb = compute_feedback_noise_stats(feedbacks)
             c = fb["counts"]
             p(
-                f"- **人工处置分布** (共 **{fb['total']}** 条, 噪声率 `{fb['noise_rate_pct']}%`): "
-                f"`fixed={c.get('fixed', 0)}` | `intentional={c.get('intentional', 0)}` | `rejected={c.get('rejected', 0)}` | `ignored={c.get('ignored', 0)}`"
+                t(
+                    "core.audit.report_feedback_summary",
+                    "- **Human dispositions** (**{total}** total, noise rate `{noise_rate}%`): `fixed={fixed}` | `intentional={intentional}` | `rejected={rejected}` | `ignored={ignored}`",
+                    total=fb["total"],
+                    noise_rate=fb["noise_rate_pct"],
+                    fixed=c.get("fixed", 0),
+                    intentional=c.get("intentional", 0),
+                    rejected=c.get("rejected", 0),
+                    ignored=c.get("ignored", 0),
+                )
             )
             for row in fb["by_rule"][:8]:
                 p(
-                    f"  - `{row['rule_id']}`: fixed={row['fixed']}, intentional={row['intentional']}, rejected={row['rejected']}, ignored={row['ignored']} (噪声率 `{row['noise_rate_pct']}%`)"
+                    t(
+                        "core.audit.report_feedback_rule_row",
+                        "  - `{rule_id}`: fixed={fixed}, intentional={intentional}, rejected={rejected}, ignored={ignored} (noise rate `{noise_rate}%`)",
+                        rule_id=row["rule_id"],
+                        fixed=row["fixed"],
+                        intentional=row["intentional"],
+                        rejected=row["rejected"],
+                        ignored=row["ignored"],
+                        noise_rate=row["noise_rate_pct"],
+                    )
                 )
         p()
 
     p("---")
-    p("*💡 本报告由 `guard-audit` 生成。可使用 `guard-audit --record-lesson <tag> <summary> --scope common|team` 持续沉淀 Review 踩坑。*")
+    p(
+        t(
+            "core.audit.report_footer",
+            "*💡 Generated by `guard-audit`. Record lessons with `guard-audit --record-lesson <tag> <summary> --scope common|team`.*",
+        )
+    )
     return "\n".join(lines)

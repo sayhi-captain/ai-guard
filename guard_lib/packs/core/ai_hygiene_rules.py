@@ -203,7 +203,7 @@ def _is_mock_self_test_body(body: str) -> bool:
 
 
 def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, str]]:
-    """AI-HYGIENE-001 专检: 识别无断言、恒等断言、POJO Getter/Setter、纯 Mock 自证与爆量低价值单测"""
+    """AI-HYGIENE-001 checker: detect assertion-free, tautological, POJO-only, mock-self, and bloated low-value unit tests."""
     if not is_java_test_file(file_path):
         return []
 
@@ -226,7 +226,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
                 (
                     line_no,
                     snippet,
-                    "【测试瘦身告警】检测到 @Test 方法体缺少任何断言 (assert*/verify/fail)，属于无校验机械测试",
+                    "[Test Slimming] @Test method has no assertions (assert*/verify/fail); remove assertion-free boilerplate test",
                 )
             )
             continue
@@ -238,7 +238,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
                 (
                     taut_line,
                     tm.group(0),
-                    "【测试瘦身告警】检测到常量恒等断言 (如 assertTrue(true) / assertEquals(1, 1))，不验证任何真实业务逻辑",
+                    "[Test Slimming] Tautological assertion detected (e.g. assertTrue(true) / assertEquals(1, 1)); does not verify real business logic",
                 )
             )
             continue
@@ -248,7 +248,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
                 (
                     line_no,
                     snippet,
-                    "【测试瘦身告警】检测到仅验证 Getter/Setter/Builder/toString 等 POJO 属性存取的无意义单测，请仅覆盖含真实业务逻辑的核心方法",
+                    "[Test Slimming] Trivial test only exercising POJO getters/setters/builders/toString; cover core business logic instead",
                 )
             )
             continue
@@ -258,7 +258,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
                 (
                     line_no,
                     snippet,
-                    "【测试瘦身告警】检测到仅对 Mock 对象自身打桩并断言返回值的自证单测（未调用真实被测业务对象），请删除或改为验证核心业务方法",
+                    "[Test Slimming] Mock self-verification test stubs and asserts only its own mock without calling the real SUT; remove or test core business logic",
                 )
             )
 
@@ -268,7 +268,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
             (
                 first_ln,
                 first_hdr.splitlines()[0][:80] if first_hdr else "@Test",
-                "【测试瘦身告警】检测到纯 DTO/VO/Entity/常量枚举测试类未调用任何真实业务逻辑，请清理此类无意义单测",
+                "[Test Slimming] Pure DTO/VO/Entity/constant/enum test class invokes no real business logic; remove boilerplate tests",
             )
         )
 
@@ -279,7 +279,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
             (
                 anchor_ln,
                 anchor_hdr.splitlines()[0][:80] if anchor_hdr else "@Test",
-                f"【测试瘦身告警】单测试类包含 {len(methods)} 个 @Test（{total_lines} 行），疑似铺量写无意义单测；请仅保留核心业务逻辑与关键边界用例，清理机械排列组合测试",
+                f"[Test Slimming] Single test class contains {len(methods)} @Test methods ({total_lines} lines), suggesting mechanical test padding; keep only core business logic and key boundary cases",
             )
         )
     elif total_lines > 400 and len(methods) >= 10:
@@ -294,7 +294,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
                 (
                     anchor_ln,
                     anchor_hdr.splitlines()[0][:80] if anchor_hdr else "@Test",
-                    f"【测试瘦身告警】单测试类包含 {len(methods)} 个 @Test（{total_lines} 行，均值断言 {avg_assertions:.1f}），疑似机械铺量单测；请仅保留核心业务逻辑与关键边界用例",
+                    f"[Test Slimming] Single test class contains {len(methods)} @Test methods ({total_lines} lines, avg {avg_assertions:.1f} assertions), suggesting mechanical test padding; keep only core business logic and key boundary cases",
                 )
             )
 
@@ -302,7 +302,7 @@ def check_trivial_tests(file_path: str, content: str) -> List[Tuple[int, str, st
 
 
 def check_redundant_fallback(file_path: str, content: str) -> List[Tuple[int, str, str]]:
-    """AI-HYGIENE-002 专检: 空 catch 吞异常与单文件内过度堆叠 fallback 逻辑"""
+    """AI-HYGIENE-002 checker: detect empty catch blocks and excessive fallback accumulation in a single file."""
     if not any(file_path.endswith(ext) for ext in [".java", ".ts", ".tsx", ".js"]):
         return []
 
@@ -316,7 +316,7 @@ def check_redundant_fallback(file_path: str, content: str) -> List[Tuple[int, st
             (
                 line_no,
                 snippet,
-                "【冗余兜底告警】检测到空 catch 块吞掉异常，应明确记录日志、上抛或说明补偿策略",
+                "[Redundant Fallback] Empty catch block silently swallows exceptions; log, rethrow, or document explicit compensation",
             )
         )
 
@@ -334,7 +334,7 @@ def check_redundant_fallback(file_path: str, content: str) -> List[Tuple[int, st
             (
                 line_no,
                 m.group(1),
-                f"【冗余兜底告警】单文件内出现 {len(fallback_matches)} 处 fallback 相关逻辑，请检查是否存在 AI 迭代残留的废弃旧实现",
+                f"[Redundant Fallback] {len(fallback_matches)} fallback symbols detected in a single file; check for obsolete AI iteration leftovers",
             )
         )
 
@@ -342,7 +342,7 @@ def check_redundant_fallback(file_path: str, content: str) -> List[Tuple[int, st
 
 
 def check_disabled_tests(file_path: str, raw_content: str) -> List[Tuple[int, str, str]]:
-    """AI-HYGIENE-005 专检: 防止 AI 通过禁用/注释单测实现“假绿”"""
+    """AI-HYGIENE-005 checker: prevent fake-green builds by disabling or commenting out unit tests."""
     if not is_java_test_file(file_path):
         return []
 
@@ -357,7 +357,7 @@ def check_disabled_tests(file_path: str, raw_content: str) -> List[Tuple[int, st
             (
                 line_no,
                 snippet,
-                "【防假绿告警】严禁无原因禁用单元测试 (@Ignore/@Disabled 必须附带工单或原因说明)",
+                "[Anti-Fake-Green] Do not disable unit tests without a reason (@Ignore/@Disabled must include an issue ID or justification)",
             )
         )
 
@@ -368,7 +368,7 @@ def check_disabled_tests(file_path: str, raw_content: str) -> List[Tuple[int, st
             (
                 line_no,
                 m.group(0),
-                "【防假绿告警】检测到恒假 Assume 条件跳过测试，请修正测试或移除死用例",
+                "[Anti-Fake-Green] Always-false Assume condition skips test execution; fix the test or remove dead cases",
             )
         )
 
@@ -380,7 +380,7 @@ def check_disabled_tests(file_path: str, raw_content: str) -> List[Tuple[int, st
                 (
                     line_no,
                     header[:80] if header else "@Test",
-                    "【防假绿告警】检测到 @Test 方法首行直接 return; 跳过执行",
+                    "[Anti-Fake-Green] @Test method starts with an immediate return; skipping test execution",
                 )
             )
 
@@ -391,7 +391,7 @@ def check_disabled_tests(file_path: str, raw_content: str) -> List[Tuple[int, st
                 (
                     idx,
                     line.strip()[:80],
-                    "【防假绿告警】检测到被注释掉的 @Test 用例，请恢复验证或彻底清理无用测试",
+                    "[Anti-Fake-Green] Commented-out @Test detected; restore verification or cleanly delete obsolete tests",
                 )
             )
 
@@ -437,7 +437,7 @@ def check_commented_code_blocks(file_path: str, raw_content: str) -> List[Tuple[
                 (
                     run_start,
                     first_snippet,
-                    f"【AI 冗余代码告警】检测到连续 {run_count} 行疑似被注释掉的代码块，请清理废弃代码而非保留大段注释",
+                    f"[Commented Code] Detected {run_count} consecutive commented-out code lines; delete dead code instead of keeping commented blocks",
                 )
             )
         run_count = 0
@@ -447,7 +447,7 @@ def check_commented_code_blocks(file_path: str, raw_content: str) -> List[Tuple[
             (
                 run_start,
                 first_snippet,
-                f"【AI 冗余代码告警】检测到连续 {run_count} 行疑似被注释掉的代码块，请清理废弃代码而非保留大段注释",
+                f"[Commented Code] Detected {run_count} consecutive commented-out code lines; delete dead code instead of keeping commented blocks",
             )
         )
     return violations
@@ -477,16 +477,16 @@ def check_stub_placeholders(file_path: str, raw_content: str) -> List[Tuple[int,
     violations: List[Tuple[int, str, str]] = []
     for idx, line in enumerate(raw_content.splitlines(), 1):
         if _STUB_THROW_RE.search(line):
-            kind = "抛出“未实现”异常的空壳方法"
+            kind = "a stub method throwing 'not implemented'"
         elif _STUB_COMMENT_RE.search(line):
-            kind = "“TODO implement / not implemented / placeholder”占位注释"
+            kind = "a 'TODO implement / not implemented / placeholder' comment"
         else:
             continue
         violations.append(
             (
                 idx,
                 line.strip()[:80],
-                f"【AI 空壳占位告警】检测到{kind}，功能尚未真正落地；请补齐实现，或在验收前明确剔除该范围",
+                f"[Stub Placeholder] Detected {kind}; complete the implementation or explicitly drop the scope before sign-off",
             )
         )
     return violations
@@ -519,7 +519,7 @@ def check_duplicate_variants(file_path: str, masked_content: str) -> List[Tuple[
                 (
                     1,
                     base,
-                    f"【副本文件告警】检测到变体文件 `{base}`，而原版 `{orig_stem}{ext}` 仍存在，疑似 AI 平行复制未收敛",
+                    f"[Duplicate Variant] Variant file `{base}` exists alongside original `{orig_stem}{ext}`; evolve in place instead of keeping parallel copies",
                 )
             )
 
@@ -539,7 +539,7 @@ def check_duplicate_variants(file_path: str, masked_content: str) -> List[Tuple[
                     (
                         line_no,
                         f"{mname}(...)",
-                        f"【副本方法告警】检测到平行变体方法 `{mname}()`，而同文件原方法 `{orig_m}()` 仍存在，请直接演进原实现并清理旧副本",
+                        f"[Duplicate Variant] Variant method `{mname}()` coexists with `{orig_m}()` in the same file; evolve the original and remove the duplicate",
                     )
                 )
 
@@ -549,26 +549,26 @@ def check_duplicate_variants(file_path: str, masked_content: str) -> List[Tuple[
 _RAW_RULES: List[Dict[str, Any]] = [
     {
         "id": "AI-HYGIENE-001-TRIVIAL-TEST",
-        "name": "低价值/POJO/Mock自证/爆量单测检测 (测试瘦身)",
+        "name": "Trivial / POJO / mock-self / bloated unit test detection",
         "severity": "WARN",
         "file_types": [".java"],
         "applies_to_file": is_java_test_file,
         "patterns": [],
         "checker": check_trivial_tests,
-        "fix": "仅对含真实业务逻辑的核心方法编写精简单测；清理无断言、恒等断言、Getter/Setter/DTO、纯 Mock 自证及机械铺量用例。",
+        "fix": "Write concise unit tests only for core methods with real business logic; remove assertion-free, tautological, POJO getter/setter/DTO, mock-self, and padded cases.",
     },
     {
         "id": "AI-HYGIENE-002-REDUNDANT-FALLBACK",
-        "name": "空 catch 吞异常与冗余 fallback 堆积检测",
+        "name": "Empty catch blocks and redundant fallback accumulation",
         "severity": "WARN",
         "file_types": [".java", ".ts", ".tsx", ".js"],
         "patterns": [],
         "checker": check_redundant_fallback,
-        "fix": "移除不再使用的旧版 fallback 兜底逻辑，禁止空 catch 块静默吞异常。",
+        "fix": "Remove obsolete fallback branches and never silently swallow exceptions in empty catch blocks.",
     },
     {
         "id": "AI-HYGIENE-003-HARDCODE-ENV",
-        "name": "业务代码硬编码内网 IP 或环境 URL",
+        "name": "Hardcoded private IP or environment URL in business code",
         "severity": "WARN",
         "file_types": [".java", ".ts", ".tsx", ".js"],
         "applies_to_file": is_non_test_source_file,
@@ -576,83 +576,83 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "patterns": [
             (
                 r"""(['"])(?:https?://)?(?:10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(?::\d+)?(?:/[^'"\s]*)?\1""",
-                "【防硬编码告警】检测到业务代码中硬编码内网 IP 地址，环境迁移或容器化部署极易故障",
+                "[Hardcoded Env] Private IP address hardcoded in business code; breaks across environments and containerized deployments",
             ),
             (
                 r"""(['"])https?://(?!(?:localhost|127\.0\.0\.1|0\.0\.0\.0|example\.com|www\.w3\.org|schemas\.|xmlns\.|java\.sun\.com|www\.springframework\.org|maven\.apache\.org|apache\.org)\b)[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(?::\d+)?(?:/[^'"\s]*)?\1""",
-                "【防硬编码告警】检测到业务代码中硬编码 HTTP/HTTPS 环境域名 URL，请收口到 Apollo 或环境配置",
+                "[Hardcoded Env] Environment HTTP/HTTPS URL hardcoded in business code; move to Apollo or environment configuration",
             ),
         ],
-        "fix": "将环境相关 URL/IP 收口至 Apollo 配置、环境变量或统一常量配置中心，避免多环境硬编码。",
+        "fix": "Centralize environment-specific URLs and IPs in Apollo, environment variables, or a shared config center.",
     },
     {
         "id": "AI-HYGIENE-004-NEW-DEPENDENCY",
-        "name": "新增第三方依赖复用与协议核查提醒",
+        "name": "New third-party dependency reuse and license review",
         "severity": "WARN",
         "strict_upgrade": False,
         "file_types": ["pom.xml", "package.json"],
         "patterns": [
             (
                 r"(?s)<dependency>\s*<groupId>",
-                "【依赖治理提醒】检测到修改/新增 Maven 依赖：请确认是否已充分复用现有基建组件，并核查开源协议兼容性 (MIT/Apache vs GPL/AGPL)",
+                "[Dependency Governance] Maven dependency added/modified; verify existing internal libraries cannot be reused and check OSS license compatibility (MIT/Apache vs GPL/AGPL)",
             ),
             (
                 r'"(?:dependencies|devDependencies)"\s*:',
-                "【依赖治理提醒】检测到修改前端依赖清单：请确认复用既有依赖并核查开源协议",
+                "[Dependency Governance] Frontend dependency manifest modified; verify reuse of existing packages and check OSS license compliance",
             ),
         ],
-        "fix": "优先复用现有成熟依赖与工具类；确认新增依赖 License 允许商用且与 Java 8 / Spring Boot 2.1.x 兼容。",
+        "fix": "Prefer reusing existing dependencies and utilities; confirm any new dependency has a commercially permissible license and is compatible with the target runtime.",
     },
     {
         "id": "AI-HYGIENE-004-COPYLEFT-LICENSE",
-        "name": "传染性开源协议 (GPL/AGPL/LGPL) 告警",
+        "name": "Copyleft OSS license (GPL/AGPL/LGPL) warning",
         "severity": "WARN",
         "strict_upgrade": True,
         "file_types": ["pom.xml", "package.json"],
         "patterns": [
             (
                 r"(?i)\b(?:AGPL|GPL-[23]|LGPL)\b",
-                "【开源协议合规告警】检测到 GPL/AGPL/LGPL 传染性协议标识，商用闭源项目引入需架构/法务确认",
+                "[OSS License Compliance] Copyleft license marker (GPL/AGPL/LGPL) detected; requires architecture/legal approval for closed-source commercial projects",
             ),
         ],
-        "fix": "优先选择 MIT / Apache-2.0 / BSD 协议的成熟替代方案。",
+        "fix": "Prefer mature alternatives under MIT, Apache-2.0, or BSD licenses.",
     },
     {
         "id": "AI-HYGIENE-005-PROTECT-TESTS",
-        "name": "测试完整性保护 (禁止无故禁用/跳过/注释 @Test)",
+        "name": "Test integrity protection (no silent test disabling)",
         "severity": "WARN",
         "file_types": [".java"],
         "applies_to_file": is_java_test_file,
         "use_raw_content": True,
         "patterns": [],
         "checker": check_disabled_tests,
-        "fix": "修复失败用例本身或移除已废弃逻辑的测试，禁止通过 @Ignore / return / 注释 @Test 制造构建假绿。",
+        "fix": "Fix failing tests or remove tests for retired behavior; never create fake-green builds via @Ignore, leading return;, or commented-out @Test.",
     },
     {
         "id": "AI-HYGIENE-006-COMMENTED-CODE",
-        "name": "注释掉的代码块堆积检测 (>=3 行连续代码注释)",
+        "name": "Commented-out code block detection (>=3 consecutive lines)",
         "severity": "WARN",
         "strict_upgrade": False,
         "file_types": [".java", ".ts", ".tsx", ".js"],
         "use_raw_content": True,
         "patterns": [],
         "checker": check_commented_code_blocks,
-        "fix": "直接删除废弃代码块并依赖 Git 历史回溯，避免注释代码污染阅读与 AI 上下文。",
+        "fix": "Delete obsolete code blocks and rely on Git history rather than keeping large commented-out code sections.",
     },
     {
         "id": "AI-HYGIENE-007-DUPLICATE-VARIANT",
-        "name": "平行副本类/方法命名检测 (*V2/*New/*Copy/*Old/*Bak)",
+        "name": "Duplicate variant class/method naming (*V2/*New/*Copy/*Old/*Bak)",
         "severity": "WARN",
         "strict_upgrade": False,
         "file_types": [".java", ".ts", ".tsx", ".js"],
         "applies_to_file": is_non_test_source_file,
         "patterns": [],
         "checker": check_duplicate_variants,
-        "fix": "直接在原类/原方法演进或完成替换后删除旧版，禁止平行保留多套副本实现。",
+        "fix": "Evolve the original class or method in place and remove obsolete versions instead of maintaining parallel copies.",
     },
     {
         "id": "AI-HYGIENE-008-STUB-PLACEHOLDER",
-        "name": "空壳占位实现检测 (not implemented 异常 / TODO implement 占位)",
+        "name": "Stub placeholder detection (not implemented throw / TODO implement)",
         "severity": "WARN",
         "strict_upgrade": False,
         "file_types": [".java", ".ts", ".tsx", ".js"],
@@ -660,7 +660,7 @@ _RAW_RULES: List[Dict[str, Any]] = [
         "use_raw_content": True,
         "patterns": [],
         "checker": check_stub_placeholders,
-        "fix": "补齐真实实现；确需分期交付的范围请在方案中显式列出并移除占位代码，禁止带着空壳宣称完成。",
+        "fix": "Complete the real implementation; for phased delivery, list deferred scope explicitly in the plan and remove placeholder code before reporting done.",
     },
 ]
 

@@ -18,7 +18,7 @@ from guard_lib.packs.team.middleware_rules import TEAM_MIDDLEWARE_RULES
 PACK_META: Dict[str, str] = {
     "name": "team",
     "scope": "team",
-    "description": "团队独有规则包 (LSN-001~012 生产事故防线 + 阿里云 RocketMQ ONS 选型 + 分支规范)",
+    "description": "Team-specific rule pack (LSN-001~012 production incident guardrails + Aliyun RocketMQ ONS + branch hygiene)",
 }
 
 RULES: List[dict] = TEAM_MIDDLEWARE_RULES + TEAM_LESSON_RULES

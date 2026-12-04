@@ -1,11 +1,49 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ai-guard 一键全局安装与配置脚本 (Mac / Linux) v3.1
-# 支持:
-#   --setup-agents           自动无损接入 Antigravity / Claude Code / Codex Hooks 与全局规则
-#   --verify-gate <mode>     配置全局 git ai-guard.verifyGate (warn | error | off)
-#   --no-test                跳过自检回归测试
+# ai-guard Global Installer and Configuration Script (macOS / Linux) v3.1
+# Options:
+#   --setup-agents           Non-destructively wire Antigravity / Claude Code / Codex hooks and global rules
+#   --verify-gate <mode>     Configure global git ai-guard.verifyGate (warn | error | off)
+#   --no-test                Skip self-check regression test suite
 # ==============================================================================
+
+_AI_GUARD_IS_ZH_CACHE=""
+_ai_guard_is_zh() {
+    if [ -n "$_AI_GUARD_IS_ZH_CACHE" ]; then
+        [ "$_AI_GUARD_IS_ZH_CACHE" = "1" ]
+        return
+    fi
+    local lang="" v=""
+    if [ -n "${AI_GUARD_LANG:-}" ]; then
+        case "$AI_GUARD_LANG" in
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            [eE][nN]*) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    fi
+    for v in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+        case "$v" in
+            ""|C|POSIX|C.UTF-8|C.utf8|C.utf-8|POSIX.UTF-8|POSIX.utf8|POSIX.utf-8) continue ;;
+            [zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+            *) _AI_GUARD_IS_ZH_CACHE="0"; return 1 ;;
+        esac
+    done
+    if [ "$(uname -s 2>/dev/null)" = "Darwin" ]; then
+        lang="$(defaults read -g AppleLanguages 2>/dev/null | head -n 3)"
+        case "$lang" in
+            *\"[zZ][hH]*) _AI_GUARD_IS_ZH_CACHE="1"; return 0 ;;
+        esac
+    fi
+    _AI_GUARD_IS_ZH_CACHE="0"
+    return 1
+}
+
+_ai_guard_msg() {
+    if _ai_guard_is_zh; then
+        printf '%s\n' "$2"
+    else
+        printf '%s\n' "$1"
+    fi
+}
 
 GUARD_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HOOK_DIR="$GUARD_DIR/hooks"
@@ -24,7 +62,9 @@ while [ $# -gt 0 ]; do
             ;;
         --verify-gate)
             if [ $# -lt 2 ]; then
-                echo "❌ 错误: --verify-gate 需要参数 (warn | error | off)" >&2
+                _ai_guard_msg \
+                    "❌ Error: --verify-gate requires an argument (warn | error | off)" \
+                    "❌ 错误: --verify-gate 需要参数 (warn | error | off)" >&2
                 exit 2
             fi
             case "$2" in
@@ -32,7 +72,9 @@ while [ $# -gt 0 ]; do
                     VERIFY_GATE="$2"
                     ;;
                 *)
-                    echo "❌ 错误: --verify-gate 仅支持 warn | error | off (收到: $2)" >&2
+                    _ai_guard_msg \
+                        "❌ Error: --verify-gate only supports warn | error | off (got: $2)" \
+                        "❌ 错误: --verify-gate 仅支持 warn | error | off (收到: $2)" >&2
                     exit 2
                     ;;
             esac
@@ -43,48 +85,64 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --help|-h)
-            echo "用法: ./install.sh [--setup-agents] [--verify-gate warn|error|off] [--no-test]"
+            _ai_guard_msg \
+                "Usage: ./install.sh [--setup-agents] [--verify-gate warn|error|off] [--no-test]" \
+                "用法: ./install.sh [--setup-agents] [--verify-gate warn|error|off] [--no-test]"
             exit 0
             ;;
         *)
-            echo "⚠️  忽略未知参数: $1" >&2
+            _ai_guard_msg \
+                "⚠️  Ignoring unknown option: $1" \
+                "⚠️  忽略未知参数: $1" >&2
             shift
             ;;
     esac
 done
 
 echo "======================================================================"
-echo "  🚀 正在为当前机器配置 AI Local Guard v3.1 (全语言全局生效，零仓库侵入)..."
+_ai_guard_msg \
+    "  🚀 Configuring AI Local Guard v3.1 on this machine (all-language, zero repo intrusion)..." \
+    "  🚀 正在为当前机器配置 AI Local Guard v3.1 (全语言全局生效，零仓库侵入)..."
 echo "======================================================================"
 
-# 0. 验证 Python 3.7+ 环境
+# 0. Verify Python 3.7+ runtime
 if ! command -v python3 >/dev/null 2>&1; then
-    echo "❌ 错误: 未检测到 python3，ai-guard 需要 Python 3.7+ 运行环境，请先安装 Python 3。"
+    _ai_guard_msg \
+        "❌ Error: python3 not found. ai-guard requires Python 3.7+; please install Python 3 first." \
+        "❌ 错误: 未检测到 python3，ai-guard 需要 Python 3.7+ 运行环境，请先安装 Python 3。"
     exit 1
 fi
 
 if ! python3 -c 'import sys; exit(0 if sys.version_info >= (3, 7) else 1)' >/dev/null 2>&1; then
     PY_VER=$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')
-    echo "❌ 错误: 当前 Python 版本为 $PY_VER，ai-guard 需要 Python 3.7+，请升级 Python。"
+    _ai_guard_msg \
+        "❌ Error: detected Python $PY_VER, but ai-guard requires Python 3.7+; please upgrade Python." \
+        "❌ 错误: 当前 Python 版本为 $PY_VER，ai-guard 需要 Python 3.7+，请升级 Python。"
     exit 1
 fi
 
-# 1. 确保可执行权限 (包含所有 CLI 和 hooks 垫片)
+# 1. Ensure executable permissions on all CLI binaries and hook shims
 chmod +x "$BIN_DIR"/* "$HOOK_DIR"/* 2>/dev/null || true
 
-# 2. 配置 Git 全局 Hooks 目录 (带原有配置安全备份，并清理旧 java-guard 键)
-echo "==> [1/5] 设置 Git 全局 Git Hooks 垫片..."
+# 2. Configure global Git hooksPath (safely back up any existing path and migrate legacy java-guard keys)
+_ai_guard_msg \
+    "==> [1/5] Configuring global Git hook shims..." \
+    "==> [1/5] 设置 Git 全局 Git Hooks 垫片..."
 PREV_HOOKS="$(git config --global core.hooksPath 2>/dev/null)"
 if [ -n "$PREV_HOOKS" ] && [ "$PREV_HOOKS" != "$HOOK_DIR" ] && [[ "$PREV_HOOKS" != *"java-ai-guard/hooks" ]]; then
     echo "$PREV_HOOKS" > "$BACKUP_FILE"
-    echo "    📦 原有全局 core.hooksPath ($PREV_HOOKS) 已安全备份至 $BACKUP_FILE"
+    _ai_guard_msg \
+        "    📦 Backed up previous global core.hooksPath ($PREV_HOOKS) to $BACKUP_FILE" \
+        "    📦 原有全局 core.hooksPath ($PREV_HOOKS) 已安全备份至 $BACKUP_FILE"
 fi
 
 git config --global core.hooksPath "$HOOK_DIR"
 CURRENT_HOOK=$(git config --global core.hooksPath)
-echo "    Git 全局钩子路径已锁定为: $CURRENT_HOOK"
+_ai_guard_msg \
+    "    Global Git hooks path locked to: $CURRENT_HOOK" \
+    "    Git 全局钩子路径已锁定为: $CURRENT_HOOK"
 
-# 迁移旧 java-guard.* 全局 git config
+# Migrate legacy java-guard.* global git config keys
 OLD_VG="$(git config --global --get java-guard.verifyGate 2>/dev/null)"
 if [ -n "$OLD_VG" ]; then
     [ -z "$VERIFY_GATE" ] && VERIFY_GATE="$OLD_VG"
@@ -98,11 +156,15 @@ fi
 
 if [ -n "$VERIFY_GATE" ]; then
     git config --global ai-guard.verifyGate "$VERIFY_GATE"
-    echo "    Git 全局 pre-push 验证门禁策略已设为: $VERIFY_GATE"
+    _ai_guard_msg \
+        "    Global pre-push verify gate mode set to: $VERIFY_GATE" \
+        "    Git 全局 pre-push 验证门禁策略已设为: $VERIFY_GATE"
 fi
 
-# 3. 配置环境变量 PATH 到 Shell 配置文件 (并自动清理历史 java-ai-guard PATH 条目)
-echo "==> [2/5] 检查环境变量 PATH 配置..."
+# 3. Sync PATH into shell rc files (and clean up legacy java-ai-guard PATH entries)
+_ai_guard_msg \
+    "==> [2/5] Checking shell PATH configuration..." \
+    "==> [2/5] 检查环境变量 PATH 配置..."
 START_MARK="# >>> ai-guard PATH begin >>>"
 END_MARK="# <<< ai-guard PATH end <<<"
 PATH_EXPORT="export PATH=\"$BIN_DIR:\$PATH\""
@@ -119,7 +181,9 @@ if [ ${#TARGET_RCS[@]} -eq 0 ]; then
     fi
     touch "$DEFAULT_RC"
     TARGET_RCS+=("$DEFAULT_RC")
-    echo "    创建了新的配置文件: $DEFAULT_RC"
+    _ai_guard_msg \
+        "    Created new shell config file: $DEFAULT_RC" \
+        "    创建了新的配置文件: $DEFAULT_RC"
 fi
 
 for rc in "${TARGET_RCS[@]}"; do
@@ -141,29 +205,47 @@ new_content = f"{body}\n\n{start_mark}\n{path_export}\n{end_mark}\n"
 with open(rc_path, "w", encoding="utf-8") as fp:
     fp.write(new_content)
 PYRC
-        echo "    已将 ai-guard PATH 同步写入 $rc"
+        _ai_guard_msg \
+            "    Synced ai-guard PATH into $rc" \
+            "    已将 ai-guard PATH 同步写入 $rc"
     fi
 done
 
-# 4. 检查局部 hooksPath 覆盖风险
-echo "==> [3/5] 检查仓库级 core.hooksPath 覆盖风险..."
+# 4. Check for repository-local core.hooksPath override risk
+_ai_guard_msg \
+    "==> [3/5] Checking repository-local core.hooksPath override risk..." \
+    "==> [3/5] 检查仓库级 core.hooksPath 覆盖风险..."
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     LOCAL_HOOK=$(git config --local core.hooksPath 2>/dev/null)
     if [ -n "$LOCAL_HOOK" ] && [ "$LOCAL_HOOK" != "$HOOK_DIR" ]; then
-        echo "    ⚠️  [注意] 当前仓库存在独立的 core.hooksPath 配置 ($LOCAL_HOOK)，会覆盖全局 ai-guard 钩子！"
-        echo "        若需在该仓库使用全局防护，请执行: git config --local --unset core.hooksPath"
+        _ai_guard_msg \
+            "    ⚠️  [Notice] This repository defines a local core.hooksPath ($LOCAL_HOOK) that shadows global ai-guard hooks!" \
+            "    ⚠️  [注意] 当前仓库存在独立的 core.hooksPath 配置 ($LOCAL_HOOK)，会覆盖全局 ai-guard 钩子！"
+        _ai_guard_msg \
+            "        To enable global protection here, run: git config --local --unset core.hooksPath" \
+            "        若需在该仓库使用全局防护，请执行: git config --local --unset core.hooksPath"
     else
-        echo "    当前仓库未设置局部 hooksPath 覆盖，全局钩子生效正常。"
+        _ai_guard_msg \
+            "    No local hooksPath override detected; global hooks are active." \
+            "    当前仓库未设置局部 hooksPath 覆盖，全局钩子生效正常。"
     fi
 else
-    echo "    当前不在 Git 仓库内，全局钩子生效正常。"
+    _ai_guard_msg \
+        "    Not inside a Git repository; global hooks are active." \
+        "    当前不在 Git 仓库内，全局钩子生效正常。"
 fi
 
-# 5. 可选: 一键配置 Antigravity / Claude Code / Codex 实时护栏
-echo "==> [4/5] 检查 AI Agent 实时护栏接入..."
+# 5. Optional: wire real-time guardrails for Antigravity / Claude Code / Codex
+_ai_guard_msg \
+    "==> [4/5] Checking AI Agent real-time guardrail integration..." \
+    "==> [4/5] 检查 AI Agent 实时护栏接入..."
 if [ $SETUP_AGENTS -eq 1 ]; then
     BACKUP_DIR="$GUARD_DIR/.env_backups/$(date +%Y%m%d_%H%M%S)"
-    python3 - "$GUARD_DIR" "$BACKUP_DIR" <<'PYEOF'
+    IS_ZH="0"
+    if _ai_guard_is_zh; then
+        IS_ZH="1"
+    fi
+    python3 - "$GUARD_DIR" "$BACKUP_DIR" "$IS_ZH" <<'PYEOF'
 import json
 import os
 import shutil
@@ -171,9 +253,14 @@ import sys
 
 guard_dir = os.path.abspath(sys.argv[1])
 backup_dir = os.path.abspath(sys.argv[2])
+is_zh = sys.argv[3] == "1"
 hook_bin = os.path.join(guard_dir, "bin", "guard-agent-hook")
 prompt_file = os.path.join(guard_dir, "rules", "AGENTS-SYSTEM-PROMPT.md")
 home = os.path.expanduser("~")
+
+
+def msg(en_text, zh_text):
+    print(zh_text if is_zh else en_text)
 
 
 def backup_file(src_path, rel_name):
@@ -205,6 +292,13 @@ def atomic_write_json(path, data):
     os.replace(tmp, path)
 
 
+LEGACY_HEADERS = (
+    "Java 遗留技术栈与线上事故防御规范",
+    "AI Local Guard 全局研发治理与事故防御规范",
+    "AI Local Guard — Global Engineering Governance & Incident Defense",
+)
+
+
 def replace_prompt_ref(md_path, ref_line, header=None):
     os.makedirs(os.path.dirname(md_path), exist_ok=True)
     if os.path.isfile(md_path):
@@ -212,14 +306,17 @@ def replace_prompt_ref(md_path, ref_line, header=None):
             lines = fp.read().splitlines()
         new_lines = []
         replaced = False
+        header_written = False
         for ln in lines:
             if "AGENTS-SYSTEM-PROMPT.md" in ln:
                 if not replaced:
                     new_lines.append(ref_line)
                     replaced = True
                 continue
-            if "Java 遗留技术栈与线上事故防御规范" in ln and header:
-                new_lines.append(header)
+            if header and any(marker in ln for marker in LEGACY_HEADERS):
+                if not header_written:
+                    new_lines.append(header)
+                    header_written = True
                 continue
             new_lines.append(ln)
         if not replaced:
@@ -342,7 +439,7 @@ if os.path.isdir(os.path.join(home, ".gemini")) or os.path.isdir(gemini_cfg):
     replace_prompt_ref(
         agy_agents,
         include_line,
-        header="# AI Local Guard 全局研发治理与事故防御规范 (Antigravity 全局系统指令)",
+        header="# AI Local Guard — Global Engineering Governance & Incident Defense (Antigravity Global System Instructions)",
     )
 
     if os.path.isfile(agy_gemini):
@@ -352,8 +449,7 @@ if os.path.isdir(os.path.join(home, ".gemini")) or os.path.isdir(gemini_cfg):
             ln
             for ln in gem_lines
             if "AGENTS-SYSTEM-PROMPT.md" not in ln
-            and "Java 遗留技术栈与线上事故防御规范" not in ln
-            and "AI Local Guard 全局研发治理与事故防御规范" not in ln
+            and not any(marker in ln for marker in LEGACY_HEADERS)
         ]
         if len(new_gem_lines) != len(gem_lines):
             cleaned_gem = "\n".join(new_gem_lines).strip()
@@ -371,7 +467,10 @@ if os.path.isdir(os.path.join(home, ".gemini")) or os.path.isdir(gemini_cfg):
             backup_file(new_rule_copy, "gemini/rules/ai-guard.md")
         shutil.copy2(prompt_file, new_rule_copy)
 
-    print("    ✅ Antigravity (~/.gemini/config/hooks.json 与全局规则同步) 已激活")
+    msg(
+        "    ✅ Antigravity (~/.gemini/config/hooks.json and global rules) activated",
+        "    ✅ Antigravity (~/.gemini/config/hooks.json 与全局规则同步) 已激活",
+    )
 
 # 2. Claude Code (~/.claude/)
 claude_dir = os.path.join(home, ".claude")
@@ -385,7 +484,10 @@ if os.path.isdir(claude_dir):
     claude_md = os.path.join(claude_dir, "CLAUDE.md")
     backup_file(claude_md, "claude/CLAUDE.md")
     replace_prompt_ref(claude_md, f"@{prompt_file}")
-    print("    ✅ Claude Code (~/.claude/settings.json Hooks 与 CLAUDE.md) 已激活")
+    msg(
+        "    ✅ Claude Code (~/.claude/settings.json hooks and CLAUDE.md) activated",
+        "    ✅ Claude Code (~/.claude/settings.json Hooks 与 CLAUDE.md) 已激活",
+    )
 
 # 3. Codex (~/.codex/)
 codex_dir = os.path.join(home, ".codex")
@@ -399,41 +501,78 @@ if os.path.isdir(codex_dir):
     codex_agents = os.path.join(codex_dir, "AGENTS.md")
     backup_file(codex_agents, "codex/AGENTS.md")
     replace_prompt_ref(codex_agents, f"@{prompt_file}")
-    print("    ✅ Codex (~/.codex/hooks.json 与 AGENTS.md，已完整保留 rtk 等既有 Hook) 已激活")
+    msg(
+        "    ✅ Codex (~/.codex/hooks.json and AGENTS.md; existing hooks such as rtk preserved) activated",
+        "    ✅ Codex (~/.codex/hooks.json 与 AGENTS.md，已完整保留 rtk 等既有 Hook) 已激活",
+    )
 PYEOF
     if [ $? -ne 0 ]; then
-        echo "    ❌ 错误: AI Agent 实时护栏配置合并失败，原配置备份位于 $BACKUP_DIR" >&2
+        _ai_guard_msg \
+            "    ❌ Error: failed to merge AI Agent guardrail config; original backups are at $BACKUP_DIR" \
+            "    ❌ 错误: AI Agent 实时护栏配置合并失败，原配置备份位于 $BACKUP_DIR" >&2
         exit 1
     fi
-    echo "    📦 原始 Agent 配置已安全备份至: $BACKUP_DIR"
+    _ai_guard_msg \
+        "    📦 Original Agent configs safely backed up to: $BACKUP_DIR" \
+        "    📦 原始 Agent 配置已安全备份至: $BACKUP_DIR"
 else
-    echo "    跳过 AI Agent Hooks 自动配置 (如需一键接入 Antigravity/Claude/Codex，请加 --setup-agents)。"
+    _ai_guard_msg \
+        "    Skipped AI Agent hooks auto-setup (pass --setup-agents to wire Antigravity/Claude/Codex)." \
+        "    跳过 AI Agent Hooks 自动配置 (如需一键接入 Antigravity/Claude/Codex，请加 --setup-agents)。"
 fi
 
-# 6. 运行自检验证
-echo "==> [5/5] 运行规则套件自检..."
+# 6. Run self-check regression tests
+_ai_guard_msg \
+    "==> [5/5] Running rule suite self-check..." \
+    "==> [5/5] 运行规则套件自检..."
 if [ $RUN_TESTS -eq 1 ]; then
     "$GUARD_DIR/tests/run-tests.sh" >/dev/null 2>&1
     if [ $? -eq 0 ]; then
-        echo "    自检测试通过！"
+        _ai_guard_msg \
+            "    Self-check tests passed!" \
+            "    自检测试通过！"
     else
-        echo "    ⚠️ 警告：自检测试出现异常，请检查 tests/run-tests.sh 输出。"
+        _ai_guard_msg \
+            "    ⚠️ Warning: self-check tests reported issues; inspect tests/run-tests.sh output." \
+            "    ⚠️ 警告：自检测试出现异常，请检查 tests/run-tests.sh 输出。"
     fi
 else
-    echo "    已携带 --no-test，跳过回归测试执行。"
+    _ai_guard_msg \
+        "    Skipped regression tests (--no-test specified)." \
+        "    已携带 --no-test，跳过回归测试执行。"
 fi
 
 echo ""
 echo "======================================================================"
-echo "  🎉 安装完成！当前开发机已全面开启 AI Local Guard 故障防御与质量治理网！"
+_ai_guard_msg \
+    "  🎉 Installation complete! AI Local Guard is active across this machine." \
+    "  🎉 安装完成！当前开发机已全面开启 AI Local Guard 故障防御与质量治理网！"
 echo "======================================================================"
-echo "💡 日常使用方式:"
-echo "  1. 零感知自动拦截:   git commit / git push 自动执行扫描与验证凭证校验"
-echo "  2. 编辑期实时护栏:   ./install.sh --setup-agents 一键接入 Antigravity / Claude / Codex"
-echo "  3. Diff 审查与交叉评审: guard-review diff | guard-review packet --mode plan|bug-triage"
-echo "  4. 多语言分层验证:   agent-verify --changed-tests (整体回归用 --full-verify)"
-echo "  5. 仓库与样式体检:   guard-hygiene all --dir . | guard-hygiene init-repo"
-echo "  6. 发版门禁与快照:   guard-release check | snapshot | rollback-plan"
-echo "  7. 踩坑沉淀与健康诊断: guard-audit --record-lesson TAG SUMMARY | ai-guard doctor"
-echo "  8. 提问习惯归集挖掘: guard-prompts sync | stats | packet (仅离线采集用户提问，保留 90 天)"
+_ai_guard_msg \
+    "💡 Daily usage:" \
+    "💡 日常使用方式:"
+_ai_guard_msg \
+    "  1. Automatic Git guardrails:  git commit / git push runs rule scans and verification receipt checks" \
+    "  1. 零感知自动拦截:   git commit / git push 自动执行扫描与验证凭证校验"
+_ai_guard_msg \
+    "  2. Live edit-time hooks:      ./install.sh --setup-agents for Antigravity / Claude / Codex" \
+    "  2. 编辑期实时护栏:   ./install.sh --setup-agents 一键接入 Antigravity / Claude / Codex"
+_ai_guard_msg \
+    "  3. Diff & cross-review:       guard-review diff | guard-review packet --mode plan|bug-triage" \
+    "  3. Diff 审查与交叉评审: guard-review diff | guard-review packet --mode plan|bug-triage"
+_ai_guard_msg \
+    "  4. Tiered verification:       agent-verify --changed-tests (use --full-verify for full suite)" \
+    "  4. 多语言分层验证:   agent-verify --changed-tests (整体回归用 --full-verify)"
+_ai_guard_msg \
+    "  5. Repo & UI hygiene:         guard-hygiene all --dir . | guard-hygiene init-repo" \
+    "  5. 仓库与样式体检:   guard-hygiene all --dir . | guard-hygiene init-repo"
+_ai_guard_msg \
+    "  6. Release gate & snapshot:   guard-release check | snapshot | rollback-plan" \
+    "  6. 发版门禁与快照:   guard-release check | snapshot | rollback-plan"
+_ai_guard_msg \
+    "  7. Lessons & diagnostics:     guard-audit --record-lesson TAG SUMMARY | ai-guard doctor" \
+    "  7. 踩坑沉淀与健康诊断: guard-audit --record-lesson TAG SUMMARY | ai-guard doctor"
+_ai_guard_msg \
+    "  8. Prompt habit mining:       guard-prompts sync | stats | packet (offline user prompts, 90-day retention)" \
+    "  8. 提问习惯归集挖掘: guard-prompts sync | stats | packet (仅离线采集用户提问，保留 90 天)"
 echo "======================================================================"

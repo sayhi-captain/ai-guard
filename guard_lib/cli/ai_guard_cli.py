@@ -21,6 +21,7 @@ from guard_lib.core.git_utils import (
     is_merge_commit,
     load_guardignore,
 )
+from guard_lib.core.i18n import detect_lang, is_zh, t
 from guard_lib.core.models import (
     COLOR_BOLD,
     COLOR_CYAN,
@@ -59,7 +60,7 @@ def _run_branch_checkers(
 
 
 def _print_packs(fmt: str = "text", repo_path: Optional[str] = None) -> int:
-    packs = list_packs(repo_path=repo_path)
+    packs = list_packs(repo_path=repo_path, localize=(fmt == "text" and is_zh()))
     if fmt == "json":
         print(
             json.dumps(
@@ -71,27 +72,34 @@ def _print_packs(fmt: str = "text", repo_path: Optional[str] = None) -> int:
         return 0
 
     print("======================================================================")
-    print(f"  📦 AI Local Guard v{VERSION} 规则包清单 (全语言核心 / 语言专项 / 团队独有)")
+    print(
+        f"  📦 {t('cli.packs_header', 'AI Local Guard v{version} Rule Packs (core / language / team)', version=VERSION)}"
+    )
     print("======================================================================")
+    scope_map = {
+        "core": t("cli.scope_core", "All-language core [core]"),
+        "language": t("cli.scope_language", "Language pack [language]"),
+        "public": t("cli.scope_public", "Public [public]"),
+        "team": t("cli.scope_team", "Team-specific [team]"),
+        "local": t("cli.scope_local", "Repo-local [local]"),
+    }
     for p in packs:
-        scope_map = {
-            "core": "全语言核心 [core]",
-            "language": "语言专项 [language]",
-            "public": "公共通用 [public]",
-            "team": "团队独有 [team]",
-            "local": "仓库本地 [local]",
-        }
         scope_label = scope_map.get(p["scope"], p["scope"])
-        print(f"\n• {COLOR_BOLD}{p['name']}{COLOR_RESET} ({scope_label}) — {p['rule_count']} 条规则")
-        print(f"  说明: {p['description']}")
+        print(
+            f"\n• {COLOR_BOLD}{p['name']}{COLOR_RESET} ({scope_label}) — "
+            f"{t('cli.rule_count', '{count} rules', count=p['rule_count'])}"
+        )
+        print(f"  {t('cli.description_label', 'Description')}: {p['description']}")
         for rid in p["rule_ids"] + p["branch_rules"]:
             print(f"    - {rid}")
-    print("\n用法示例: ai-guard --packs core --dir .  或  AI_GUARD_PACKS=core,java,team")
+    print(
+        f"\n{t('cli.packs_usage', 'Example: ai-guard --packs core --dir .  or  AI_GUARD_PACKS=core,java,team')}"
+    )
     return 0
 
 
 def run_doctor(fmt: str = "text") -> int:
-    """检查 ai-guard 运行环境、分包加载与健康度"""
+    """Check ai-guard runtime environment, pack loading, and overall health."""
     report = collect_doctor_status()
     if fmt == "json":
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -163,32 +171,36 @@ def run_ci_subcommand(argv: List[str]) -> int:
     """CI/MR diff gate: `ai-guard ci --base <ref> [--head HEAD] [--format text|json|sarif]`."""
     ci_parser = argparse.ArgumentParser(
         prog="ai-guard ci",
-        description=f"AI Local Guard v{VERSION} CI / MR 兜底扫描门禁",
+        description=f"AI Local Guard v{VERSION} CI / MR fallback scan gate",
     )
-    ci_parser.add_argument("--base", type=str, required=True, help="对比基准分支或提交 (如 origin/main, HEAD~1)")
-    ci_parser.add_argument("--head", type=str, default="HEAD", help="目标提交 (默认 HEAD)")
-    ci_parser.add_argument("--dir", type=str, default=".", help="目标 Git 仓库路径 (默认当前目录)")
-    ci_parser.add_argument("--packs", type=str, default=None, help="启用规则包 (core,java,team；支持别名 common)")
+    ci_parser.add_argument("--base", type=str, required=True, help="Base branch or commit ref (e.g. origin/main, HEAD~1)")
+    ci_parser.add_argument("--head", type=str, default="HEAD", help="Target head ref (default: HEAD)")
+    ci_parser.add_argument("--dir", type=str, default=".", help="Target Git repository directory (default: .)")
+    ci_parser.add_argument("--packs", type=str, default=None, help="Enabled rule packs (core,java,team; alias: common)")
     ci_parser.add_argument(
         "--format",
         choices=["text", "json", "sarif"],
         default="text",
-        help="输出格式 (text | json | sarif，默认 text)",
+        help="Output format (text | json | sarif, default: text)",
     )
-    ci_parser.add_argument("--strict", action="store_true", help="严格模式: strict_upgrade WARN 也阻断")
-    ci_parser.add_argument("--no-ignore", action="store_true", help="忽略 .guardignore 规则")
+    ci_parser.add_argument("--strict", action="store_true", help="Strict mode: also block strict_upgrade WARN rules")
+    ci_parser.add_argument("--no-ignore", action="store_true", help="Ignore .guardignore rules")
     args = ci_parser.parse_args(argv)
 
     target_repo = os.path.abspath(args.dir)
     if not os.path.isdir(target_repo):
-        print(f"{COLOR_RED}[ai-guard ci 错误]{COLOR_RESET} 目录不存在: {target_repo}", file=sys.stderr)
+        print(
+            f"{COLOR_RED}[ai-guard ci]{COLOR_RESET} "
+            f"{t('cli.dir_not_found', 'Directory does not exist: {path}', path=target_repo)}",
+            file=sys.stderr,
+        )
         return 2
 
     git_ctx = get_git_context(target_repo)
     try:
         enabled_packs = parse_pack_selection(args.packs, repo_path=git_ctx["repo_path"])
     except ValueError as exc:
-        print(f"{COLOR_RED}[ai-guard ci 参数错误]{COLOR_RESET} {exc}", file=sys.stderr)
+        print(f"{COLOR_RED}[ai-guard ci]{COLOR_RESET} {exc}", file=sys.stderr)
         return 2
     ignore_patterns = [] if args.no_ignore else load_guardignore(git_ctx["repo_path"])
 
@@ -201,7 +213,7 @@ def run_ci_subcommand(argv: List[str]) -> int:
             enabled_packs=enabled_packs,
         )
     except RuntimeError as exc:
-        print(f"{COLOR_RED}[ai-guard ci 错误]{COLOR_RESET} {exc}", file=sys.stderr)
+        print(f"{COLOR_RED}[ai-guard ci]{COLOR_RESET} {exc}", file=sys.stderr)
         return 2
 
     blocking, warns = _split_blocking(violations, strict=args.strict)
@@ -226,14 +238,18 @@ def run_ci_subcommand(argv: List[str]) -> int:
         return 1 if blocking else 0
 
     if blocking:
+        warn_suffix = (
+            t("cli.and_warns", " and {warns} warning(s)", warns=len(warns))
+            if warns
+            else ""
+        )
         print(
             f"\n{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}"
         )
         print(
-            f"{COLOR_RED}{COLOR_BOLD}  🚫 [ai-guard ci] MR/PR 门禁阻断 ({args.base}..{args.head})！"
-            f"检测到 {len(blocking)} 处阻断项"
-            + (f"及 {len(warns)} 处告警" if warns else "")
-            + f"{COLOR_RESET}"
+            f"{COLOR_RED}{COLOR_BOLD}  🚫 "
+            f"{t('cli.ci_blocked', '[ai-guard ci] MR/PR gate blocked ({base}..{head}): {blocking} blocking issue(s){warn_suffix}', base=args.base, head=args.head, blocking=len(blocking), warn_suffix=warn_suffix)}"
+            f"{COLOR_RESET}"
         )
         print(
             f"{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -244,14 +260,18 @@ def run_ci_subcommand(argv: List[str]) -> int:
 
     if warns:
         print(
-            f"\n{COLOR_YELLOW}{COLOR_BOLD}⚠️  [ai-guard ci] ({args.base}..{args.head}) 检测到 {len(warns)} 处 WARN 告警 (非阻断):{COLOR_RESET}\n"
+            f"\n{COLOR_YELLOW}{COLOR_BOLD}⚠️  "
+            f"{t('cli.ci_warns', '[ai-guard ci] ({base}..{head}) detected {warns} non-blocking WARN(s):', base=args.base, head=args.head, warns=len(warns))}"
+            f"{COLOR_RESET}\n"
         )
         for v in warns:
             print(v)
         return 0
 
     print(
-        f"{COLOR_GREEN}✅ [ai-guard ci] MR/PR 门禁通过 ({args.base}..{args.head}，共检查 {len(changed_files)} 个变更文件)。{COLOR_RESET}"
+        f"{COLOR_GREEN}✅ "
+        f"{t('cli.ci_passed', '[ai-guard ci] MR/PR gate passed ({base}..{head}, {count} changed file(s) scanned).', base=args.base, head=args.head, count=len(changed_files))}"
+        f"{COLOR_RESET}"
     )
     return 0
 
@@ -273,7 +293,9 @@ def _handle_commit_mode(
             _emit_structured_output(args.format, [], [], [], enabled_packs, repo_path=git_ctx["repo_path"])
         else:
             print(
-                f"{COLOR_CYAN}ℹ️  [ai-guard] 检测到合并提交 ({args.commit})，跳过非本分支合并代码的拦截检查。{COLOR_RESET}",
+                f"{COLOR_CYAN}ℹ️  "
+                f"{t('cli.merge_commit_skip', '[ai-guard] Merge commit detected ({commit}); skipping non-branch merge scan.', commit=args.commit)}"
+                f"{COLOR_RESET}",
                 file=sys.stderr,
             )
         return 0
@@ -314,7 +336,9 @@ def _handle_commit_mode(
             )
         else:
             print(
-                f"{COLOR_YELLOW}[ai-guard] ✅ 检测到人工确认 (AI_GUARD_CONFIRM_WARN=1): 已放行 {len(upgraded_warns)} 处 WARN 告警并记录至 audit/bypasses.jsonl。{COLOR_RESET}"
+                f"{COLOR_YELLOW}"
+                f"{t('cli.confirm_warn_commit_ok', '[ai-guard] ✅ Human confirmation (AI_GUARD_CONFIRM_WARN=1) detected: allowed {count} WARN(s) and logged to audit/bypasses.jsonl.', count=len(upgraded_warns))}"
+                f"{COLOR_RESET}"
             )
         return 0
 
@@ -334,13 +358,18 @@ def _handle_commit_mode(
                     args.format, commit_violations, blocking, warns, enabled_packs, repo_path=git_ctx["repo_path"]
                 )
             else:
+                warn_suffix = (
+                    t("cli.and_warns", " and {warns} warning(s)", warns=len(warns))
+                    if warns
+                    else ""
+                )
                 print(
                     f"\n{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}"
                 )
                 print(
-                    f"{COLOR_RED}{COLOR_BOLD}  🚫 [ai-guard] 安全红线拦截！提交 ({args.commit}) 检测到 {len(blocking)} 处红线违规"
-                    + (f"及 {len(warns)} 处规范告警" if warns else "")
-                    + f"{COLOR_RESET}"
+                    f"{COLOR_RED}{COLOR_BOLD}  🚫 "
+                    f"{t('cli.commit_blocked', '[ai-guard] Redline blocked! Commit ({commit}) has {blocking} redline violation(s){warn_suffix}', commit=args.commit, blocking=len(blocking), warn_suffix=warn_suffix)}"
+                    f"{COLOR_RESET}"
                 )
                 print(
                     f"{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -358,7 +387,9 @@ def _handle_commit_mode(
                     f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
                 )
                 print(
-                    f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [ai-guard 规范告警] 提交 ({args.commit}) 检测到 {len(warns)} 处代码规范建议告警 (已放行){COLOR_RESET}"
+                    f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  "
+                    f"{t('cli.commit_warn_only', '[ai-guard advisory] Commit ({commit}) has {warns} warning(s) (allowed)', commit=args.commit, warns=len(warns))}"
+                    f"{COLOR_RESET}"
                 )
                 print(
                     f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -387,14 +418,18 @@ def _handle_commit_mode(
                 f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
             )
             print(
-                f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [ai-guard 补偿审计告警] 检测到当前提交 ({args.commit}) 含有红线或告警代码！{COLOR_RESET}"
+                f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  "
+                f"{t('cli.post_commit_audit_title', '[ai-guard audit alert] Commit ({commit}) contains redline or warning code!', commit=args.commit)}"
+                f"{COLOR_RESET}"
             )
             print(
                 f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
             )
-            print(f"{COLOR_YELLOW}  本次提交绕过了 pre-commit 检查 (使用了 git commit --no-verify)。{COLOR_RESET}")
             print(
-                f"{COLOR_YELLOW}  已记录 {len(commit_violations)} 处违规数据到 audit/bypasses.jsonl 供合规审计。{COLOR_RESET}\n"
+                f"{COLOR_YELLOW}  {t('cli.post_commit_audit_bypass', 'This commit bypassed pre-commit checks (via git commit --no-verify).')}{COLOR_RESET}"
+            )
+            print(
+                f"{COLOR_YELLOW}  {t('cli.post_commit_audit_logged', 'Logged {count} violation(s) to audit/bypasses.jsonl for compliance audit.', count=len(commit_violations))}{COLOR_RESET}\n"
             )
             for v in commit_violations:
                 print(v)
@@ -420,8 +455,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     if raw_argv and raw_argv[0] == "doctor":
         doc_parser = argparse.ArgumentParser(description=f"AI Local Guard v{VERSION} doctor")
-        doc_parser.add_argument("--json", action="store_true", help="输出 JSON 格式诊断结果")
-        doc_parser.add_argument("--format", choices=["text", "json"], default="text", help="输出格式 (默认 text)")
+        doc_parser.add_argument("--json", action="store_true", help="Output diagnostics as JSON")
+        doc_parser.add_argument("--format", choices=["text", "json"], default="text", help="Output format (default: text)")
         doc_args = doc_parser.parse_args(raw_argv[1:])
         fmt = "json" if doc_args.json or doc_args.format == "json" else "text"
         return run_doctor(fmt)
@@ -430,28 +465,33 @@ def main(argv: Optional[List[str]] = None) -> int:
         return run_ci_subcommand(raw_argv[1:])
 
     parser = argparse.ArgumentParser(
-        description=f"AI Local Guard v{VERSION} - 全语言 AI 编程治理与质量防御拦截器"
+        description=f"AI Local Guard v{VERSION} - All-language AI coding governance and quality defense scanner"
     )
-    parser.add_argument("--staged", action="store_true", help="扫描 Git 暂存区 (pre-commit 模式)")
-    parser.add_argument("--commit", type=str, help="扫描指定 commit (用于 post-commit 补偿审计防范 --no-verify)")
-    parser.add_argument("--file", type=str, help="扫描单个文件")
-    parser.add_argument("--dir", type=str, help="扫描整个项目目录")
-    parser.add_argument("--branch", type=str, help="指定当前 Git 分支名 (用于测试与覆盖检测)")
-    parser.add_argument("--packs", type=str, help="启用指定规则包 (逗号分隔: core,java,team 或别名 common；默认全部启用)")
-    parser.add_argument("--list-packs", action="store_true", help="列出所有核心/语言/团队规则包及规则详情")
+    parser.add_argument("--staged", action="store_true", help="Scan Git staged changes (pre-commit mode)")
+    parser.add_argument("--commit", type=str, help="Scan a specific commit (post-commit audit against --no-verify)")
+    parser.add_argument("--file", type=str, help="Scan a single file")
+    parser.add_argument("--dir", type=str, help="Scan an entire directory")
+    parser.add_argument("--branch", type=str, help="Specify current Git branch name (for testing/override)")
+    parser.add_argument("--packs", type=str, help="Enabled rule packs (comma-separated: core,java,team or alias common; default: auto/all)")
+    parser.add_argument("--list-packs", action="store_true", help="List all core/language/team rule packs and rule IDs")
     parser.add_argument(
         "--format",
         choices=["text", "json", "sarif"],
         default="text",
-        help="输出格式 (text | json | sarif，默认 text)",
+        help="Output format (text | json | sarif, default: text)",
     )
-    parser.add_argument("--skip-env-check", action="store_true", help="忽略 SKIP_GUARD 环境变量")
-    parser.add_argument("--no-audit", action="store_true", help="不写入审计日志 (测试/自检使用)")
-    parser.add_argument("--no-ignore", action="store_true", help="忽略 .guardignore 配置文件")
-    parser.add_argument("--strict", action="store_true", help="严格模式: 将 WARN 级别告警同样视为 ERROR 进行阻断")
-    parser.add_argument("--fail-on-error", action="store_true", help="commit 模式仅在存在 ERROR 红线时返回非 0 阻断，WARN 仅告警放行")
-    parser.add_argument("--doctor", action="store_true", help="诊断 ai-guard 运行环境与配置健康度")
+    parser.add_argument("--skip-env-check", action="store_true", help="Ignore SKIP_GUARD environment variable")
+    parser.add_argument("--no-audit", action="store_true", help="Skip writing audit logs (for tests/self-checks)")
+    parser.add_argument("--no-ignore", action="store_true", help="Ignore .guardignore rules")
+    parser.add_argument("--strict", action="store_true", help="Strict mode: treat strict_upgrade WARN rules as blocking ERRORs")
+    parser.add_argument("--fail-on-error", action="store_true", help="In commit mode, fail only on ERROR redlines and allow WARN")
+    parser.add_argument("--doctor", action="store_true", help="Diagnose ai-guard runtime environment and configuration health")
+    parser.add_argument("--print-lang", action="store_true", help="Print detected local machine output language (zh or en)")
     args = parser.parse_args(raw_argv)
+
+    if args.print_lang:
+        print(detect_lang())
+        return 0
 
     if args.doctor:
         return run_doctor("json" if args.format == "json" else "text")
@@ -473,18 +513,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     try:
         enabled_packs = parse_pack_selection(args.packs, repo_path=git_ctx["repo_path"])
     except ValueError as e:
-        print(f"{COLOR_RED}[ai-guard 参数错误]{COLOR_RESET} {e}", file=sys.stderr)
+        print(f"{COLOR_RED}[ai-guard]{COLOR_RESET} {e}", file=sys.stderr)
         return 2
 
     ignore_patterns = [] if args.no_ignore else load_guardignore(git_ctx["repo_path"])
     is_hook_mode = args.staged or bool(args.commit)
     should_audit = is_hook_mode and not args.no_audit
 
-    # 1. post-commit / pre-push commit 扫描模式
+    # 1. post-commit / pre-push commit scan mode
     if args.commit:
         return _handle_commit_mode(args, git_ctx, ignore_patterns, enabled_packs, should_audit)
 
-    # 2. 检查 SKIP_GUARD 环境变量 (AI 防逃逸保护)
+    # 2. Check SKIP_GUARD env var (anti-bypass protection for non-TTY AI sessions)
     is_bypass_mode = not args.skip_env_check and os.environ.get("SKIP_GUARD") == "1"
     if is_bypass_mode:
         try:
@@ -494,11 +534,13 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if not is_tty and os.environ.get("SKIP_GUARD_FORCE") != "1":
             print(
-                f"\n{COLOR_RED}{COLOR_BOLD}🚫 [ai-guard 安全阻断] 拒绝绕过: 检测到非交互终端环境。AI Agent 严禁自行关闭防护！{COLOR_RESET}",
+                f"\n{COLOR_RED}{COLOR_BOLD}🚫 "
+                f"{t('cli.bypass_non_tty_title', '[ai-guard security block] Bypass rejected: non-interactive terminal detected. AI agents must not disable guardrails!')}"
+                f"{COLOR_RESET}",
                 file=sys.stderr,
             )
             print(
-                f"{COLOR_RED}请就地阅读错误信息并修正违规代码。红线规则必须彻底修正。{COLOR_RESET}\n",
+                f"{COLOR_RED}{t('cli.bypass_non_tty_hint', 'Read the reported violations and fix the code directly. Redlines must be fixed properly.')}{COLOR_RESET}\n",
                 file=sys.stderr,
             )
             return 1
@@ -516,7 +558,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _emit_structured_output(args.format, [], [], [], enabled_packs, repo_path=git_ctx["repo_path"])
             else:
                 print(
-                    f"{COLOR_CYAN}ℹ️  [ai-guard] 检测到正在解决冲突/分支集成 ({conflict_state})，跳过代码拦截检查。{COLOR_RESET}",
+                    f"{COLOR_CYAN}ℹ️  "
+                    f"{t('cli.conflict_skip', '[ai-guard] Conflict resolution / branch integration in progress ({state}); skipping scan.', state=conflict_state)}"
+                    f"{COLOR_RESET}",
                     file=sys.stderr,
                 )
             return 0
@@ -562,7 +606,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                     _emit_structured_output(args.format, [], [], [], enabled_packs, repo_path=git_ctx["repo_path"])
                 else:
                     print(
-                        f"{COLOR_CYAN}ℹ️  [ai-guard] 检测到正在解决冲突/分支集成 ({conflict_state})，跳过代码拦截检查。{COLOR_RESET}",
+                        f"{COLOR_CYAN}ℹ️  "
+                        f"{t('cli.conflict_skip', '[ai-guard] Conflict resolution / branch integration in progress ({state}); skipping scan.', state=conflict_state)}"
+                        f"{COLOR_RESET}",
                         file=sys.stderr,
                     )
                 return 0
@@ -610,10 +656,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                     repo_path=git_ctx["repo_path"],
                 )
             print(
-                f"{COLOR_YELLOW}[ai-guard] 检测到 SKIP_GUARD=1: 已放行提交，并记录了 {len(violations)} 处违规数据到 audit/bypasses.jsonl 供后续巡检。{COLOR_RESET}"
+                f"{COLOR_YELLOW}"
+                f"{t('cli.skip_guard_logged', '[ai-guard] SKIP_GUARD=1 detected: commit allowed and {count} violation(s) logged to audit/bypasses.jsonl.', count=len(violations))}"
+                f"{COLOR_RESET}"
             )
         else:
-            print(f"{COLOR_YELLOW}[ai-guard] 检测到 SKIP_GUARD=1: 当前代码无违规，正常放行。{COLOR_RESET}")
+            print(
+                f"{COLOR_YELLOW}"
+                f"{t('cli.skip_guard_clean', '[ai-guard] SKIP_GUARD=1 detected: no violations found, commit allowed.')}"
+                f"{COLOR_RESET}"
+            )
         return 0
 
     raw_errors = [v for v in violations if v.severity == "ERROR"]
@@ -634,7 +686,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
         else:
             print(
-                f"{COLOR_YELLOW}[ai-guard] ✅ 检测到人工确认 (AI_GUARD_CONFIRM_WARN=1): 已放行 {len(upgraded_warns)} 处 WARN 告警并记录至 audit/bypasses.jsonl（ERROR 红线不可通过此方式放行）。{COLOR_RESET}"
+                f"{COLOR_YELLOW}"
+                f"{t('cli.confirm_warn_staged_ok', '[ai-guard] ✅ Human confirmation (AI_GUARD_CONFIRM_WARN=1) detected: allowed {count} WARN(s) and logged to audit/bypasses.jsonl (ERROR redlines cannot be bypassed).', count=len(upgraded_warns))}"
+                f"{COLOR_RESET}"
             )
         return 0
 
@@ -654,36 +708,43 @@ def main(argv: Optional[List[str]] = None) -> int:
                 f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
             )
             print(
-                f"{COLOR_YELLOW}{COLOR_BOLD}  🚫 [ai-guard] WARN 告警硬阻断（需修复或经人为确认后提交）！检测到 {len(error_violations)} 处规范/质量告警{COLOR_RESET}"
+                f"{COLOR_YELLOW}{COLOR_BOLD}  🚫 "
+                f"{t('cli.warn_strict_blocked', '[ai-guard] WARN hard-blocked (fix or confirm before committing): {count} warning(s) detected', count=len(error_violations))}"
+                f"{COLOR_RESET}"
             )
             print(
                 f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
             )
             for v in violations:
                 print(v)
-            print(f"{COLOR_YELLOW}💡 开发者处置指引:{COLOR_RESET}")
-            print("  1. 优先就地修复上述告警（如精简无意义单测、补充 rollbackFor、复用 EnvUtil）；")
-            print("  2. 若确需保留，必须先向开发者完整展示上述告警明细并获人工明确确认，随后执行:")
-            print("     AI_GUARD_CONFIRM_WARN=1 git commit ...  （或使用行级 // guard:ignore <RULE>: <原因>）\n")
+            print(f"{COLOR_YELLOW}💡 {t('cli.dev_guidance', 'Developer guidance')}:{COLOR_RESET}")
+            print(f"  1. {t('cli.warn_guide_1', 'Prefer fixing the warnings in place (trim trivial tests, add rollbackFor, reuse EnvUtil);')}")
+            print(f"  2. {t('cli.warn_guide_2', 'If intentionally retained, show all warnings to the developer for explicit confirmation, then run:')}")
+            print(f"     {t('cli.warn_guide_3', 'AI_GUARD_CONFIRM_WARN=1 git commit ...  (or inline // guard:ignore <RULE>: <reason>)')}\n")
             return 1
 
+        warn_suffix = (
+            t("cli.and_warns", " and {warns} warning(s)", warns=len(warn_violations))
+            if warn_violations
+            else ""
+        )
         print(
             f"\n{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}"
         )
         print(
-            f"{COLOR_RED}{COLOR_BOLD}  🚫 [ai-guard] 安全红线已拦截！检测到 {len(error_violations)} 处红线违规"
-            + (f"及 {len(warn_violations)} 处规范告警" if warn_violations else "")
-            + f"{COLOR_RESET}"
+            f"{COLOR_RED}{COLOR_BOLD}  🚫 "
+            f"{t('cli.error_blocked', '[ai-guard] Security redline blocked! Detected {errors} violation(s){warn_suffix}', errors=len(error_violations), warn_suffix=warn_suffix)}"
+            f"{COLOR_RESET}"
         )
         print(
             f"{COLOR_RED}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
         )
         for v in violations:
             print(v)
-        print(f"{COLOR_YELLOW}💡 开发者处置指引:{COLOR_RESET}")
-        print("  1. 必须就地阅读上述报错信息并纠正违规代码（如移除 FOR UPDATE、使用 javax、修正时间戳等）；")
-        print("  2. 关键红线（如全场景禁止显式数据库锁、事务隔离级别等）绝无例外，严禁使用任何绕过手段；")
-        print("  3. 所有违规代码必须彻底修复，严禁在未授权情况下强行提交。\n")
+        print(f"{COLOR_YELLOW}💡 {t('cli.dev_guidance', 'Developer guidance')}:{COLOR_RESET}")
+        print(f"  1. {t('cli.err_guide_1', 'Read the violation details above and fix the code directly (remove FOR UPDATE, use javax.*, fix timestamps, etc.);')}")
+        print(f"  2. {t('cli.err_guide_2', 'Critical redlines (explicit DB locks, tx isolation, etc.) have no exceptions and must never be bypassed;')}")
+        print(f"  3. {t('cli.err_guide_3', 'Fix all violations thoroughly instead of forcing unauthorized commits.')}\n")
         return 1
 
     if warn_violations:
@@ -693,7 +754,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             f"\n{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}"
         )
         print(
-            f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  [ai-guard 规范告警] 检测到 {len(warn_violations)} 处代码规范建议告警 (已放行提交){COLOR_RESET}"
+            f"{COLOR_YELLOW}{COLOR_BOLD}  ⚠️  "
+            f"{t('cli.warn_allowed', '[ai-guard advisory] Detected {count} advisory warning(s) (commit allowed)', count=len(warn_violations))}"
+            f"{COLOR_RESET}"
         )
         print(
             f"{COLOR_YELLOW}{COLOR_BOLD}======================================================================{COLOR_RESET}\n"
@@ -703,5 +766,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if not args.staged:
-        print(f"{COLOR_GREEN}✅ [ai-guard] 检查完毕，未发现违规或历史故障隐患代码。{COLOR_RESET}")
+        print(
+            f"{COLOR_GREEN}✅ {t('cli.scan_clean', '[ai-guard] Scan complete: no violations or incident risks detected.')}{COLOR_RESET}"
+        )
     return 0

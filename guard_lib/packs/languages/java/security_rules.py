@@ -26,7 +26,7 @@ def check_spel_injection(file_path: str, masked_content: str) -> List[Tuple[int,
                 (
                     idx,
                     line.strip()[:90],
-                    "【安全审查】SpEL 解析搭配 StandardEvaluationContext 具备任意方法执行能力，若含外部输入将引发 RCE",
+                    "[Security Review] SpEL parsing with StandardEvaluationContext allows arbitrary method invocation and can lead to RCE on untrusted input",
                 )
             )
     return findings
@@ -35,7 +35,7 @@ def check_spel_injection(file_path: str, masked_content: str) -> List[Tuple[int,
 _RAW_JAVA_SECURITY_RULES = [
     {
         "id": "SECURITY-002-UNSAFE-DESERIALIZATION",
-        "name": "不安全 Java 反序列化 / Fastjson 全局 AutoType 检测",
+        "name": "Unsafe Java deserialization / Fastjson global autoType",
         "severity": "WARN",
         "strict_upgrade": True,
         "file_types": [".java"],
@@ -43,29 +43,29 @@ _RAW_JAVA_SECURITY_RULES = [
         "patterns": [
             (
                 r"\bnew\s+ObjectInputStream\s*\(",
-                "【安全审查】检测到原生 ObjectInputStream 反序列化，对不可信输入存在高危反序列化 RCE 风险",
+                "[Security Review] Native ObjectInputStream deserialization carries critical RCE risk on untrusted input",
             ),
             (
                 r"\bnew\s+XMLDecoder\s*\(",
-                "【安全审查】检测到 XMLDecoder 反序列化，存在任意代码执行风险",
+                "[Security Review] XMLDecoder deserialization carries arbitrary code execution risk",
             ),
             (
                 r"\bsetAutoTypeSupport\s*\(\s*true\s*\)",
-                "【安全审查】检测到开启 Fastjson 全局 autoType 支持 (setAutoTypeSupport(true))，存在已知反序列化漏洞风险",
+                "[Security Review] Fastjson global autoType (setAutoTypeSupport(true)) exposes known deserialization vulnerabilities",
             ),
         ],
-        "fix": "使用 Jackson/Gson 等显式类型 JSON 反序列化替代原生反序列化；严禁开启 Fastjson 全局 autoType，必要时仅使用严格类白名单。",
+        "fix": "Use explicitly typed JSON deserialization (Jackson/Gson) instead of native deserialization; never enable Fastjson global autoType, and restrict to a strict class allowlist if required.",
     },
     {
         "id": "SECURITY-003-SPEL-INJECTION",
-        "name": "SpEL 表达式注入风险 (StandardEvaluationContext)",
+        "name": "SpEL expression injection risk (StandardEvaluationContext)",
         "severity": "WARN",
         "strict_upgrade": True,
         "file_types": [".java"],
         "applies_to_file": is_java_main_file,
         "patterns": [],
         "checker": check_spel_injection,
-        "fix": "将 StandardEvaluationContext 替换为受限的 SimpleEvaluationContext.forReadOnlyDataBinding()，禁止将用户输入直接传入 parseExpression()。",
+        "fix": "Replace StandardEvaluationContext with SimpleEvaluationContext.forReadOnlyDataBinding() and never pass untrusted input into parseExpression().",
     },
 ]
 

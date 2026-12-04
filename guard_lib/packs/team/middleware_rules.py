@@ -12,16 +12,16 @@ from guard_lib.core.models import compile_rules
 _RAW_RULES: List[Dict[str, Any]] = [
     {
         "id": "LEGACY-013-ROCKETMQ-CLIENT-MIX",
-        "name": "阿里云 ONS 与开源版 RocketMQ 客户端混用",
+        "name": "Mixing Aliyun ONS with open-source RocketMQ client",
         "severity": "ERROR",
         "file_types": [".java"],
         "patterns": [
             (
                 r"import\s+org\.apache\.rocketmq\.client\.",
-                "禁止在业务层引入开源版 RocketMQ 客户端！当前技术栈接入的是阿里云商业版 ons-client，协议与接入点不兼容",
+                "Do not import the open-source RocketMQ client in business code; this stack uses Aliyun commercial ons-client with incompatible protocol and endpoints",
             ),
         ],
-        "fix": "业务代码统一调用项目封装的 MessageProducer/MessageConsumer 端口接口，或使用 com.aliyun.openservices.ons.api.*。",
+        "fix": "Use the project's MessageProducer/MessageConsumer port interfaces or com.aliyun.openservices.ons.api.*.",
     },
 ]
 

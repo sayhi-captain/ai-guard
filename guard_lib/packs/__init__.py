@@ -117,12 +117,21 @@ def _iter_selected_packs(enabled_packs: Optional[Iterable[str]] = None) -> List[
     return [PACKS[name] for name in names]
 
 
-def list_packs(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_packs(
+    repo_path: Optional[str] = None,
+    localize: bool = False,
+) -> List[Dict[str, Any]]:
     """Return metadata and rule lists for all registered packs (plus optional local packs)."""
+    translate = None
+    if localize:
+        from guard_lib.core.i18n import t as translate
+
     info = []
     for name in DEFAULT_PACK_ORDER:
         mod = PACKS[name]
         meta = dict(mod.PACK_META)
+        if translate is not None:
+            meta["description"] = translate(f"pack.desc.{name}", meta.get("description", ""))
         meta["rule_ids"] = [r["id"] for r in mod.RULES]
         meta["branch_rules"] = ["LESSON-008-BRANCH-GUARD"] if mod.BRANCH_CHECKERS else []
         meta["rule_count"] = len(mod.RULES) + len(meta["branch_rules"])
@@ -131,11 +140,14 @@ def list_packs(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
     if repo_path:
         local_rules = load_repo_local_rules(repo_path)
         if local_rules:
+            local_desc = "Repository-local declarative rule packs (.ai-guard/packs/*.json)"
+            if translate is not None:
+                local_desc = translate("pack.desc.local", local_desc)
             info.append(
                 {
                     "name": "local",
                     "scope": "local",
-                    "description": "仓库本地声明式规则包 (.ai-guard/packs/*.json)",
+                    "description": local_desc,
                     "rule_ids": [r["id"] for r in local_rules],
                     "branch_rules": [],
                     "rule_count": len(local_rules),
@@ -193,24 +205,40 @@ def get_rule_pack_map() -> Dict[str, str]:
     return mapping
 
 
-def _resolve_rule_category(rule_id: str, pack_name: str) -> str:
+def _resolve_rule_category(rule_id: str, pack_name: str, localize: bool = False) -> str:
     if pack_name.startswith("local"):
-        return "仓库本地规则"
-    if pack_name == "core":
+        key, default_en = "pack.category.local", "Repository Local Rules"
+    elif pack_name == "core":
         if rule_id.startswith("SECURITY-"):
-            return "通用静态安全"
-        return "AI 代码质量"
-    if pack_name == "java":
+            key, default_en = "pack.category.core_security", "Universal Static Security"
+        else:
+            key, default_en = "pack.category.ai_hygiene", "AI Code Quality"
+    elif pack_name == "java":
         if rule_id.startswith("SECURITY-"):
-            return "Java 静态安全"
-        return "Java 8 遗留栈"
-    if rule_id.startswith("LESSON-"):
-        return "团队生产事故防线"
-    return "团队中间件"
+            key, default_en = "pack.category.java_security", "Java Static Security"
+        else:
+            key, default_en = "pack.category.java_legacy", "Java 8 Legacy Stack"
+    elif rule_id.startswith("LESSON-"):
+        key, default_en = "pack.category.team_lessons", "Team Production Incident Guardrails"
+    else:
+        key, default_en = "pack.category.team_middleware", "Team Middleware"
+
+    if localize:
+        from guard_lib.core.i18n import t
+
+        return t(key, default_en)
+    return default_en
 
 
-def get_rule_catalog(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
+def get_rule_catalog(
+    repo_path: Optional[str] = None,
+    localize: bool = False,
+) -> List[Dict[str, Any]]:
     """Return JSON-safe enriched metadata for every registered rule across all packs."""
+    localize_meta = None
+    if localize:
+        from guard_lib.core.i18n import localize_rule_meta as localize_meta
+
     catalog: List[Dict[str, Any]] = []
 
     for pack_name in DEFAULT_PACK_ORDER:
@@ -225,25 +253,33 @@ def get_rule_catalog(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
             detection_kind = "checker" if callable(r.get("checker")) else "regex"
             severity = r.get("severity", "ERROR")
             is_frozen = rid in frozen
+            name = r.get("name", rid)
+            fix = r.get("fix", "")
+            incident_summary = str(r.get("incident_summary") or meta.get("summary") or "")
+            if localize_meta is not None:
+                loc = localize_meta(rid, name=name, summary=incident_summary, fix=fix)
+                name = loc["name"]
+                incident_summary = loc["summary"]
+                fix = loc["fix"]
             catalog.append(
                 {
                     "id": rid,
-                    "name": r.get("name", rid),
+                    "name": name,
                     "pack": pack_name,
                     "scope": scope,
-                    "category": _resolve_rule_category(rid, pack_name),
+                    "category": _resolve_rule_category(rid, pack_name, localize=localize),
                     "severity": severity,
                     "stage": resolve_rule_stage(rid, severity, is_frozen, str(r.get("stage", ""))),
                     "owner": str(r.get("owner") or meta.get("owner") or pack_name),
                     "created_at": str(r.get("created_at") or meta.get("created_at") or ""),
                     "strict_upgrade": bool(r.get("strict_upgrade", True)),
                     "file_types": list(r.get("file_types", [])),
-                    "fix": r.get("fix", ""),
+                    "fix": fix,
                     "is_unsuppressible": rid in unsup,
                     "is_frozen": is_frozen,
                     "detection_kind": detection_kind,
                     "incident_code": str(r.get("incident_code") or meta.get("incident_code") or ""),
-                    "incident_summary": str(r.get("incident_summary") or meta.get("summary") or ""),
+                    "incident_summary": incident_summary,
                 }
             )
 
@@ -251,28 +287,36 @@ def get_rule_catalog(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
             rid = "LESSON-008-BRANCH-GUARD"
             meta = RULE_METADATA.get(rid, {})
             is_frozen = rid in frozen
+            name = "Temporary bypass branch commit guard (LSN-008)"
+            fix = "Verify 'fix -> original feature branch -> final release SHA -> artifact digest' so changes converge onto the proper feature branch."
+            incident_summary = meta.get(
+                "summary",
+                "Bypass-branch fix not converged back to the original feature branch caused a missed release",
+            )
+            if localize_meta is not None:
+                loc = localize_meta(rid, name=name, summary=incident_summary, fix=fix)
+                name = loc["name"]
+                incident_summary = loc["summary"]
+                fix = loc["fix"]
             catalog.append(
                 {
                     "id": rid,
-                    "name": "临时旁路分支提交防漏发检查 (LSN-008)",
+                    "name": name,
                     "pack": pack_name,
                     "scope": scope,
-                    "category": _resolve_rule_category(rid, pack_name),
+                    "category": _resolve_rule_category(rid, pack_name, localize=localize),
                     "severity": "WARN",
                     "stage": resolve_rule_stage(rid, "WARN", is_frozen),
                     "owner": meta.get("owner", "team-core"),
                     "created_at": meta.get("created_at", "2025-10-01"),
                     "strict_upgrade": True,
                     "file_types": ["git branch"],
-                    "fix": "核对“修复 → 原需求分支 → 最终 release SHA → 制品 digest”，确保改动收敛到正确的业务需求分支。",
+                    "fix": fix,
                     "is_unsuppressible": rid in unsup,
                     "is_frozen": is_frozen,
                     "detection_kind": "branch",
                     "incident_code": meta.get("incident_code", "LSN-008"),
-                    "incident_summary": meta.get(
-                        "summary",
-                        "旁路分支修复未收敛回原需求分支导致发版漏发",
-                    ),
+                    "incident_summary": incident_summary,
                 }
             )
 
@@ -286,7 +330,7 @@ def get_rule_catalog(repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
                     "name": r.get("name", rid),
                     "pack": r.get("pack", "local"),
                     "scope": "local",
-                    "category": _resolve_rule_category(rid, "local"),
+                    "category": _resolve_rule_category(rid, "local", localize=localize),
                     "severity": severity,
                     "stage": r.get("stage", "experimental"),
                     "owner": r.get("owner", "repo-local"),

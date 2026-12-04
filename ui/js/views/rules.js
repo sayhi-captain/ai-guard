@@ -7,6 +7,7 @@ import {
   copyText,
   h,
 } from "../dom.js";
+import { getLocale, localizeStatusCode, t } from "../i18n.js";
 
 function buildRuleDetailNodes(ctx, rule, { inDrawer = false } = {}) {
   const m = rule.metrics || {};
@@ -26,20 +27,20 @@ function buildRuleDetailNodes(ctx, rule, { inDrawer = false } = {}) {
       { className: "pill-row" },
       badgeForPack(rule.pack),
       badgeForSeverity(rule.severity),
-      rule.is_frozen ? h("span", { className: "badge badge-frozen", text: "冻结红线" }) : null,
-      rule.is_unsuppressible ? h("span", { className: "badge badge-error", text: "不可抑制" }) : null,
-      h("span", { className: "badge badge-info", text: `检测: ${rule.detection_kind}` })
+      rule.is_frozen ? h("span", { className: "badge badge-frozen", text: t("common.frozenRedline") }) : null,
+      rule.is_unsuppressible ? h("span", { className: "badge badge-error", text: t("common.unsuppressible") }) : null,
+      h("span", { className: "badge badge-info", text: t("rules.detectionKind", { kind: rule.detection_kind }) })
     ),
     h("p", { text: rule.name }),
     rule.incident_summary
       ? h(
           "div",
           null,
-          h("div", { className: "card-subtitle", text: "事故 / 规范背景" }),
+          h("div", { className: "card-subtitle", text: t("rules.incidentBg") }),
           h("p", { text: rule.incident_summary })
         )
       : null,
-    h("div", { className: "card-subtitle", text: "标准修复建议" }),
+    h("div", { className: "card-subtitle", text: t("rules.fixGuidance") }),
     h("pre", { className: "code-block", text: rule.fix || "-" }),
     h(
       "div",
@@ -47,26 +48,29 @@ function buildRuleDetailNodes(ctx, rule, { inDrawer = false } = {}) {
       h(
         "div",
         { className: "kv-row" },
-        h("span", { className: "kv-key", text: "适用文件" }),
+        h("span", { className: "kv-key", text: t("rules.fileTypes") }),
         h("span", { className: "kv-val", text: (rule.file_types || []).join(", ") || "-" })
       ),
       h(
         "div",
         { className: "kv-row" },
-        h("span", { className: "kv-key", text: "strict 模式阻断" }),
-        h("span", { className: "kv-val", text: rule.strict_upgrade ? "是" : "否 (仅提示)" })
+        h("span", { className: "kv-key", text: t("rules.strictUpgrade") }),
+        h("span", { className: "kv-val", text: rule.strict_upgrade ? t("rules.strictYes") : t("rules.strictNo") })
       ),
       h(
         "div",
         { className: "kv-row" },
-        h("span", { className: "kv-key", text: "窗口拦截 / 业务绕过" }),
+        h("span", { className: "kv-key", text: t("rules.windowMetrics") }),
         h("span", { className: "kv-val", text: `${m.intercepts || 0} / ${m.dev_bypasses || 0} (${m.dev_bypass_rate || 0}%)` })
       ),
       h(
         "div",
         { className: "kv-row" },
-        h("span", { className: "kv-key", text: "健康态" }),
-        badgeForStatusCode(m.status_code || "idle", m.status_label || "未触发")
+        h("span", { className: "kv-key", text: t("rules.healthStatus") }),
+        badgeForStatusCode(
+          m.status_code || "idle",
+          localizeStatusCode(m.status_code || "idle", m.status_label)
+        )
       )
     ),
     totalDev > 0
@@ -78,7 +82,7 @@ function buildRuleDetailNodes(ctx, rule, { inDrawer = false } = {}) {
       h("button", {
         type: "button",
         className: "btn btn-primary btn-sm",
-        text: "在审计页追溯命中记录",
+        text: t("rules.traceInAuditBtn"),
         onClick: () => {
           if (inDrawer) {
             ctx.closeDrawer();
@@ -89,8 +93,8 @@ function buildRuleDetailNodes(ctx, rule, { inDrawer = false } = {}) {
       h("button", {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        text: "复制扫描命令",
-        onClick: () => copyText(cliCmd, "扫描命令"),
+        text: t("rules.copyScanBtn"),
+        onClick: () => copyText(cliCmd, t("copy.scanCmd")),
       })
     ),
   ];
@@ -150,6 +154,7 @@ export async function renderRulesView(root, ctx) {
     since: sinceParam,
     repo: repoParam,
     pack: packParam,
+    lang: getLocale(),
   });
   ctx.updateRepoSelector(data.repos || []);
 
@@ -184,17 +189,17 @@ export async function renderRulesView(root, ctx) {
       h(
         "div",
         null,
-        h("h1", { className: "page-title", text: "活规则资产库" }),
+        h("h1", { className: "page-title", text: t("rules.pageTitle") }),
         h("p", {
           className: "page-subtitle",
-          text: "打通静态规则规范 (core / java / team) 与真实审计命中率 · 点击 KPI 或使用 ↑/↓ 键快速浏览规则详情",
+          text: t("rules.pageSubtitle"),
         })
       ),
       h("button", {
         type: "button",
         className: "btn btn-secondary btn-sm",
-        text: "复制 CLI: ai-guard --list-packs",
-        onClick: () => copyText("ai-guard --list-packs", "分包命令"),
+        text: t("rules.copyPacksBtn"),
+        onClick: () => copyText("ai-guard --list-packs", t("copy.packsCmd")),
       })
     )
   );
@@ -203,30 +208,30 @@ export async function renderRulesView(root, ctx) {
   const kpiAll = h(
     "button",
     { type: "button", className: "kpi-card kpi-card-clickable kpi-card-active" },
-    h("div", { className: "kpi-label", text: "当前可见规则" }),
+    h("div", { className: "kpi-label", text: t("rules.kpiVisible") }),
     h("div", { className: "kpi-value", text: String(allRules.length) }),
     h("div", { className: "kpi-meta", text: `core ${coreCount} · java ${javaCount} · team ${teamCount}` })
   );
   const kpiFrozen = h(
     "button",
     { type: "button", className: "kpi-card kpi-card-clickable" },
-    h("div", { className: "kpi-label", text: "不可放宽冻结红线" }),
+    h("div", { className: "kpi-label", text: t("rules.kpiFrozen") }),
     h("div", { className: "kpi-value kpi-value-error", text: String(frozenCount) }),
-    h("div", { className: "kpi-meta", text: "点击筛选 LSN-003/009 等核心红线" })
+    h("div", { className: "kpi-meta", text: t("rules.kpiFrozenMeta") })
   );
   const kpiActive = h(
     "button",
     { type: "button", className: "kpi-card kpi-card-clickable" },
-    h("div", { className: "kpi-label", text: "窗口内活跃触发" }),
+    h("div", { className: "kpi-label", text: t("rules.kpiActive") }),
     h("div", { className: "kpi-value kpi-value-ok", text: String(activeCount) }),
-    h("div", { className: "kpi-meta", text: `统计窗口: ${data.since || "30d"} (点击筛选)` })
+    h("div", { className: "kpi-meta", text: t("rules.kpiActiveMeta", { since: data.since || "30d" }) })
   );
   const kpiPacks = h(
     "div",
     { className: "kpi-card" },
-    h("div", { className: "kpi-label", text: "规则包严格隔离" }),
+    h("div", { className: "kpi-label", text: t("rules.kpiPacks") }),
     h("div", { className: "kpi-value", text: String((data.packs || []).length) }),
-    h("div", { className: "kpi-meta", text: "公共通用 vs 团队事故防线" })
+    h("div", { className: "kpi-meta", text: t("rules.kpiPacksMeta") })
   );
 
   root.appendChild(h("div", { className: "grid-4" }, kpiAll, kpiFrozen, kpiActive, kpiPacks));
@@ -234,36 +239,36 @@ export async function renderRulesView(root, ctx) {
   const sevSelect = h(
     "select",
     { className: "control-select" },
-    h("option", { value: "all", text: "全部级别" }),
-    h("option", { value: "ERROR", text: "仅 ERROR" }),
-    h("option", { value: "WARN", text: "仅 WARN" })
+    h("option", { value: "all", text: t("rules.sevAll") }),
+    h("option", { value: "ERROR", text: t("rules.sevError") }),
+    h("option", { value: "WARN", text: t("rules.sevWarn") })
   );
   const traitSelect = h(
     "select",
     { className: "control-select" },
-    h("option", { value: "all", text: "全部特性" }),
-    h("option", { value: "active", text: "窗口内有命中" }),
-    h("option", { value: "frozen", text: "冻结红线" }),
-    h("option", { value: "unsuppressible", text: "不可 guard:ignore" })
+    h("option", { value: "all", text: t("rules.traitAll") }),
+    h("option", { value: "active", text: t("rules.traitActive") }),
+    h("option", { value: "frozen", text: t("rules.traitFrozen") }),
+    h("option", { value: "unsuppressible", text: t("rules.traitUnsup") })
   );
   const sortSelect = h(
     "select",
     { className: "control-select" },
-    h("option", { value: "active", text: "排序: 活跃命中优先" }),
-    h("option", { value: "id", text: "排序: 规则编号" }),
-    h("option", { value: "severity", text: "排序: 级别 (ERROR 优先)" })
+    h("option", { value: "active", text: t("rules.sortActive") }),
+    h("option", { value: "id", text: t("rules.sortId") }),
+    h("option", { value: "severity", text: t("rules.sortSeverity") })
   );
   const queryInput = h("input", {
     type: "search",
     className: "input",
-    placeholder: "搜索 Rule ID / 事故编号 / 关键字...",
+    placeholder: t("rules.searchPlaceholder"),
   });
 
   const quickPillSpecs = [
-    { id: "all", label: `全部 (${allRules.length})` },
-    { id: "active", label: `活跃命中 (${activeCount})` },
-    { id: "frozen", label: `冻结红线 (${frozenCount})` },
-    { id: "unsuppressible", label: `不可抑制 (${unsupCount})` },
+    { id: "all", label: t("rules.pillAll", { count: allRules.length }) },
+    { id: "active", label: t("rules.pillActive", { count: activeCount }) },
+    { id: "frozen", label: t("rules.pillFrozen", { count: frozenCount }) },
+    { id: "unsuppressible", label: t("rules.pillUnsup", { count: unsupCount }) },
   ];
   const quickPillBtns = new Map();
   const quickPillsBar = h(
@@ -317,13 +322,13 @@ export async function renderRulesView(root, ctx) {
   });
 
   const tableHost = h("div", { className: "master-table-scroll" });
-  const inspectorCard = h("aside", { className: "card inspector-pane", "aria-label": "规则详情面板" });
+  const inspectorCard = h("aside", { className: "card inspector-pane", "aria-label": t("rules.inspectorAria") });
 
   function renderInspector(rule) {
     clearEl(inspectorCard);
     if (!rule) {
       inspectorCard.appendChild(
-        h("div", { className: "empty-state", text: "选择左侧任意规则即可在此固定面板查看事故背景、修复指引与命中统计。" })
+        h("div", { className: "empty-state", text: t("rules.inspectorEmpty") })
       );
       return;
     }
@@ -392,7 +397,7 @@ export async function renderRulesView(root, ctx) {
     visibleList = sortRulesList(filtered, localFilter.sort);
 
     if (visibleList.length === 0) {
-      tableHost.appendChild(h("div", { className: "empty-state", text: "没有匹配当前筛选条件的规则。" }));
+      tableHost.appendChild(h("div", { className: "empty-state", text: t("rules.empty") }));
       renderInspector(null);
       return;
     }
@@ -416,13 +421,13 @@ export async function renderRulesView(root, ctx) {
             h(
               "tr",
               null,
-              h("th", { text: "规则 ID" }),
-              h("th", { text: "包 / 分类" }),
-              h("th", { text: "级别与约束" }),
-              h("th", { text: "规则说明" }),
-              h("th", { text: "适用文件" }),
-              h("th", { className: "num-cell", text: "拦截 / 绕过" }),
-              h("th", { text: "健康态" })
+              h("th", { text: t("rules.colId") }),
+              h("th", { text: t("rules.colPackCat") }),
+              h("th", { text: t("rules.colSevConstraints") }),
+              h("th", { text: t("rules.colName") }),
+              h("th", { text: t("rules.colFiles") }),
+              h("th", { className: "num-cell", text: t("rules.colHits") }),
+              h("th", { text: t("rules.colHealth") })
             )
           ),
           h(
@@ -432,8 +437,8 @@ export async function renderRulesView(root, ctx) {
               const m = r.metrics || {};
               const isIdle = (m.status_code || "idle") === "idle";
               const statusCell = isIdle
-                ? h("span", { className: "idle-text", text: "— 未触发" })
-                : badgeForStatusCode(m.status_code, m.status_label || "正常");
+                ? h("span", { className: "idle-text", text: t("statusCode.idleShort") })
+                : badgeForStatusCode(m.status_code, localizeStatusCode(m.status_code, m.status_label));
 
               const tr = h(
                 "tr",
@@ -460,8 +465,8 @@ export async function renderRulesView(root, ctx) {
                     "div",
                     { className: "pill-row" },
                     badgeForSeverity(r.severity),
-                    r.is_frozen ? h("span", { className: "badge badge-frozen", text: "冻结" }) : null,
-                    r.is_unsuppressible ? h("span", { className: "badge badge-error", text: "不可抑制" }) : null
+                    r.is_frozen ? h("span", { className: "badge badge-frozen", text: t("common.frozenShort") }) : null,
+                    r.is_unsuppressible ? h("span", { className: "badge badge-error", text: t("common.unsuppressible") }) : null
                   )
                 ),
                 h("td", { text: r.name }),

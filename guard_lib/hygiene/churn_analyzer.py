@@ -12,6 +12,7 @@ import os
 from typing import Any, Dict, List
 
 from guard_lib.core.git_utils import is_git_repo, run_git
+from guard_lib.core.i18n import t
 from guard_lib.core.safe_mode import fail_open
 
 
@@ -31,7 +32,10 @@ def analyze_churn(
             "total_commits": 0,
             "hotspots": [],
             "all_files_count": 0,
-            "error": "当前目录非 Git 仓库，无法统计 Churn 热点。",
+            "error": t(
+                "hygiene.churn_analyzer.not_git_repo",
+                "Target directory is not a Git repository; cannot compute churn hotspots.",
+            ),
         }
 
     try:

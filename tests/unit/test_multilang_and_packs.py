@@ -169,7 +169,7 @@ class TestMultiLanguageAndPacks(unittest.TestCase):
         msgs8 = "\n".join(v.message for v in vs8)
         self.assertIn("List.of", msgs8)
         self.assertIn("'var'", msgs8)
-        self.assertIn("Record", msgs8)
+        self.assertIn("record", msgs8.lower())
         self.assertIn("Stream.toList", msgs8)
         self.assertIn("jakarta.*", msgs8)
 
@@ -184,7 +184,7 @@ class TestMultiLanguageAndPacks(unittest.TestCase):
         self.assertNotIn("List.of", msgs11)
         self.assertNotIn("'var'", msgs11)
         self.assertNotIn("isBlank", msgs11)
-        self.assertIn("Record", msgs11)
+        self.assertIn("record", msgs11.lower())
         self.assertIn("Stream.toList", msgs11)
 
         # JDK 17 + Spring Boot 3: allows all modern Java 17 syntax and jakarta.*

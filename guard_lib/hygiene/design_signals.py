@@ -10,10 +10,13 @@ Pure-static, diff-aware advisory review signals shared by:
 Signals:
 - DESIGN-001-LAYER-LEAK     : Logic layer hardcoding locale branches / multi-lang wordlists
 - DESIGN-002-LEGACY-BYPASS  : Wrapping existing calls in new conditional guards or cross-method boolean flags
-- DESIGN-003-HOTPATH-COST   : Duplicate Normalizer.normalize or heavy work hoisted before cheap early-return
+- DESIGN-003-HOTPATH-COST   : Duplicate Normalizer.normalize, heavy call before cheap early-return, or regex/key match before cheap env/flag short-circuit
 - DESIGN-004-NULL-FAILOPEN  : `x != null && (<range>) { return false; }` fall-through on null in guards/deciders
+- DESIGN-005-UNUSED-PRIVATE : Newly added private method with 0 call-site references in the file
+- DESIGN-006-INDENT-NOISE   : Pure whitespace/indentation churn (>= 3 lines) in hunks without structural block changes
 """
 
+from collections import Counter
 import os
 import re
 import subprocess
@@ -67,6 +70,20 @@ _HEAVY_HOTPATH_CALL_RE = re.compile(
 _EARLY_RETURN_GUARD_RE = re.compile(
     r"\bTOO_LONG\b"
     r"|if\s*\([^;\n]*(?:\.length\s*\(\)|\.size\s*\(\)|CodePointLength\s*\([^)]*\))\s*>"
+)
+_IF_AND_SPLIT_RE = re.compile(r"\bif\s*\(\s*([^&|;\n]{4,140})\s*&&\s*([^&|;\n]{4,120})\)")
+_EXPENSIVE_MATCH_LHS_RE = re.compile(
+    r"(?:\.matches\s*\(|\.matcher\s*\(|\bPattern\.[A-Za-z_]\w*\s*\("
+    r"|\b[A-Za-z_]\w*(?:Keys?|Pattern|Regex)\.[a-zA-Z_]\w*\s*\("
+    r"|\bis[A-Z]\w*(?:Key|Match|Pattern)\s*\(|\bNormalizer\.normalize\s*\()"
+)
+_CHEAP_GATE_RHS_RE = re.compile(
+    r"(?:\bis[A-Z]\w*(?:Enabled|Switch|Open|Active|Gray)\s*\("
+    r"|\bis(?:Sig|Tcs|Singapore)[A-Z]\w*\s*\("
+    r"|\b[a-z]\w*(?:Enabled|Switch)\b)"
+)
+_CHEAP_GATE_LHS_GUARD_RE = re.compile(
+    r"(?:Enabled|Switch|Flag|\bisSig|\bisTcs|\bisSingapore)\b"
 )
 _NULL_GUARD_FALLTHROUGH_RE = re.compile(
     r"\bif\s*\(\s*([a-zA-Z_]\w*)\s*!=\s*null\s*&&\s*\(?[^;\n]{1,140}(?:<=?|>=?)[^;\n]{1,140}\)?\s*\)\s*\{\s*\n?\s*return\s+false\s*;"
@@ -308,6 +325,24 @@ def analyze_file_diff_design_signals(
         rl = raw_lines[ln - 1]
         if is_logger_or_exception_context(rl):
             continue
+
+        # 3b. Expensive regex/key-match placed before cheap env/feature-flag check in `if (A && B)`
+        m_and = _IF_AND_SPLIT_RE.search(ml)
+        if m_and:
+            lhs, rhs = m_and.group(1), m_and.group(2)
+            if (
+                _EXPENSIVE_MATCH_LHS_RE.search(lhs)
+                and not _CHEAP_GATE_LHS_GUARD_RE.search(lhs)
+                and _CHEAP_GATE_RHS_RE.search(rhs)
+            ):
+                _emit(
+                    "DESIGN-003-HOTPATH-COST",
+                    ln,
+                    rl,
+                    "【热路径短路顺序信号】条件组合中将正则/Key匹配放在环境或功能开关判定之前，未开启环境/开关时仍会执行匹配开销",
+                    "将廉价 O(1) 环境/灰度开关判定置于 `&&` 左侧前置短路（如 `isSigEnabled() && isTargetKey(k)`）。",
+                )
+
         m_heavy = _HEAVY_HOTPATH_CALL_RE.search(ml)
         if not m_heavy:
             continue
@@ -379,6 +414,51 @@ def analyze_file_diff_design_signals(
                 rl,
                 f"【新增无引用私有方法信号】Diff 新增的私有方法 `{mname}()` 在当前文件内无任何调用点，疑似遗留死代码",
                 "请确认是否遗漏调用接入，或直接删除未使用的私有辅助方法避免死代码堆积。",
+            )
+
+    # 6. DESIGN-006-INDENT-NOISE: Pure whitespace/indentation-only churn in hunks with no structural block change
+    if not is_new_file:
+        indent_noise_lines: List[Tuple[int, str]] = []
+        for h in hunks:
+            if not h["removed"] or not h["added"]:
+                continue
+            rem_counter: Counter = Counter(r.strip() for r in h["removed"] if r.strip())
+            add_counter: Counter = Counter(txt.strip() for _ln, txt in h["added"] if txt.strip())
+            matched_keys = set(rem_counter.keys()) & set(add_counter.keys())
+            if not matched_keys:
+                continue
+
+            # Exclude hunks where semantic edits add/remove block braces (legitimate re-indentation for if/try/for wrap)
+            unmatched_rem = [r for r in h["removed"] if r.strip() and r.strip() not in matched_keys]
+            unmatched_add = [txt for _ln, txt in h["added"] if txt.strip() and txt.strip() not in matched_keys]
+            has_structural_brace = any(
+                ("{" in s or "}" in s) for s in (unmatched_rem + unmatched_add)
+            )
+            if has_structural_brace:
+                continue
+
+            rem_raw_by_stripped: Dict[str, List[str]] = {}
+            for r in h["removed"]:
+                rs = r.strip()
+                if rs in matched_keys:
+                    rem_raw_by_stripped.setdefault(rs, []).append(r)
+
+            for ln, txt in h["added"]:
+                ts = txt.strip()
+                if ts not in rem_raw_by_stripped or not rem_raw_by_stripped[ts]:
+                    continue
+                orig_raw = rem_raw_by_stripped[ts].pop(0)
+                if orig_raw != txt:
+                    indent_noise_lines.append((ln, txt))
+
+        if len(indent_noise_lines) >= 3:
+            first_ln, first_txt = indent_noise_lines[0]
+            _emit(
+                "DESIGN-006-INDENT-NOISE",
+                first_ln,
+                first_txt,
+                f"【最小 Diff 噪音信号】检测到 {len(indent_noise_lines)} 行纯缩进/空白改动（无代码块层级变化），易污染 Diff 并增加人工 Review 风险",
+                "Hotfix 与常规改动严禁顺手重排无关行缩进或格式化未改动代码，请还原无关空白变更以保持最小 Diff。",
             )
 
     return signals

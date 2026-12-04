@@ -381,6 +381,143 @@ class TestHygieneAndReviewUpgrades(unittest.TestCase):
             self.assertIn("Characterization", pkt)
             self.assertIn("ApprovalTests", pkt)
 
+    def test_lesson012_raw_apollo_config_service_reuse(self) -> None:
+        from guard_lib.packs.team.indata_lessons import check_duplicate_env_profile
+
+        bad_src = (
+            "public class CachePenetrationProtector {\n"
+            "    private boolean enabled() {\n"
+            '        return ConfigService.getAppConfig().getBooleanProperty("sig.cache.enabled", false);\n'
+            "    }\n"
+            "}\n"
+        )
+        hits = check_duplicate_env_profile("CachePenetrationProtector.java", bad_src)
+        self.assertEqual(len(hits), 1)
+        self.assertIn("ConfigService", hits[0][2])
+
+        # Public *Util helper is allowed to wrap ConfigService
+        ok_hits = check_duplicate_env_profile("ApolloConfigUtil.java", bad_src)
+        self.assertEqual(ok_hits, [])
+
+    def test_design003_short_circuit_order(self) -> None:
+        bad_src = (
+            "public class CachePenetrationProtector {\n"
+            "    public Object load(String cacheKey) {\n"
+            "        if (IntentionCacheKeys.isIntentionContentResultsKey(cacheKey) && isSigLocalCacheEnabled()) {\n"
+            "            return null;\n"
+            "        }\n"
+            "        return cacheKey;\n"
+            "    }\n"
+            "}\n"
+        )
+        bad_diff = (
+            "@@ -2,0 +3,3 @@\n"
+            "+        if (IntentionCacheKeys.isIntentionContentResultsKey(cacheKey) && isSigLocalCacheEnabled()) {\n"
+            "+            return null;\n"
+            "+        }\n"
+        )
+        sigs = analyze_file_diff_design_signals("CachePenetrationProtector.java", bad_diff, bad_src)
+        self.assertIn("DESIGN-003-HOTPATH-COST", [s["signal_id"] for s in sigs])
+
+        good_src = bad_src.replace(
+            "IntentionCacheKeys.isIntentionContentResultsKey(cacheKey) && isSigLocalCacheEnabled()",
+            "isSigLocalCacheEnabled() && IntentionCacheKeys.isIntentionContentResultsKey(cacheKey)",
+        )
+        good_diff = bad_diff.replace(
+            "IntentionCacheKeys.isIntentionContentResultsKey(cacheKey) && isSigLocalCacheEnabled()",
+            "isSigLocalCacheEnabled() && IntentionCacheKeys.isIntentionContentResultsKey(cacheKey)",
+        )
+        good_sigs = analyze_file_diff_design_signals("CachePenetrationProtector.java", good_diff, good_src)
+        self.assertNotIn("DESIGN-003-HOTPATH-COST", [s["signal_id"] for s in good_sigs])
+
+    def test_design006_indent_noise_signal(self) -> None:
+        src = (
+            "public class DemoService {\n"
+            "    public int run(int x) {\n"
+            "      int a = x + 1;\n"
+            "      int b = a + 2;\n"
+            "      int c = b + 3;\n"
+            "      return c;\n"
+            "    }\n"
+            "}\n"
+        )
+        noisy_diff = (
+            "@@ -3,4 +3,4 @@\n"
+            "-        int a = x + 1;\n"
+            "-        int b = a + 2;\n"
+            "-        int c = b + 3;\n"
+            "-        return c;\n"
+            "+      int a = x + 1;\n"
+            "+      int b = a + 2;\n"
+            "+      int c = b + 3;\n"
+            "+      return c;\n"
+        )
+        sigs = analyze_file_diff_design_signals("DemoService.java", noisy_diff, src)
+        self.assertIn("DESIGN-006-INDENT-NOISE", [s["signal_id"] for s in sigs])
+
+        # Wrapping lines in a new `if` block changes nesting braces -> must NOT fire DESIGN-006
+        wrap_src = (
+            "public class DemoService {\n"
+            "    public int run(int x) {\n"
+            "        if (x > 0) {\n"
+            "            int a = x + 1;\n"
+            "            int b = a + 2;\n"
+            "            int c = b + 3;\n"
+            "        }\n"
+            "        return x;\n"
+            "    }\n"
+            "}\n"
+        )
+        wrap_diff = (
+            "@@ -3,3 +3,5 @@\n"
+            "+        if (x > 0) {\n"
+            "-        int a = x + 1;\n"
+            "-        int b = a + 2;\n"
+            "-        int c = b + 3;\n"
+            "+            int a = x + 1;\n"
+            "+            int b = a + 2;\n"
+            "+            int c = b + 3;\n"
+            "+        }\n"
+        )
+        wrap_sigs = analyze_file_diff_design_signals("DemoService.java", wrap_diff, wrap_src)
+        self.assertNotIn("DESIGN-006-INDENT-NOISE", [s["signal_id"] for s in wrap_sigs])
+
+    def test_prompts_repo_cache_isolation_and_cn_signals(self) -> None:
+        from unittest import mock
+
+        from guard_lib.prompts.analyzer import classify_prompt_signals
+        from guard_lib.prompts.ingestors import _infer_repo_candidate, _is_ignored_workspace_path
+
+        # 1. Ancestor cache must not be polluted by a sibling non-git fallback directory
+        with tempfile.TemporaryDirectory() as td:
+            dir_a = os.path.join(td, "skills", "ub-mode")
+            dir_b = os.path.join(td, "project", "indata")
+            os.makedirs(dir_a, exist_ok=True)
+            os.makedirs(dir_b, exist_ok=True)
+            cache = {}
+            with mock.patch("guard_lib.prompts.ingestors._is_non_repo_fallback_dir", return_value=False):
+                res_a = _infer_repo_candidate(dir_a, cache)
+                res_b = _infer_repo_candidate(dir_b, cache)
+            self.assertEqual(res_a, (os.path.abspath(dir_a), False))
+            self.assertEqual(res_b, (os.path.abspath(dir_b), False))
+
+        self.assertTrue(_is_ignored_workspace_path(os.path.expanduser("~/.agents/skills/ub-mode")))
+        self.assertTrue(_is_ignored_workspace_path(os.path.expanduser("~/.codex/sessions")))
+
+        # 2. Report request mentioning "翻译" column is not misclassified as pure translation
+        s_report = classify_prompt_signals(
+            "把相同通话和通话链接汇总，然后内部分栏 列出对应时间线、进度、翻译和判断等内容",
+            turn_index=2,
+        )
+        self.assertFalse(s_report["is_translation"])
+
+        s_trans = classify_prompt_signals("把下面内容翻译成英文\nhello", turn_index=1)
+        self.assertTrue(s_trans["is_translation"])
+
+        # 3. High-signal Chinese correction phrases are captured
+        s_corr = classify_prompt_signals("改动太大看不懂，归一化逻辑都不要改", turn_index=3, prev_tools=["edit_file"])
+        self.assertTrue(s_corr["is_correction"])
+
 
 if __name__ == "__main__":
     unittest.main()

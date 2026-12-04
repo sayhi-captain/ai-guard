@@ -63,13 +63,18 @@ def check_draft_publish_in_body(file_path: str, content: str) -> List[Tuple[int,
 
 def check_duplicate_env_profile(file_path: str, content: str) -> List[Tuple[int, str, str]]:
     """
-    LESSON-012 专检: 业务类重复注入 spring.profiles.active / 硬编码 tcsprod|sigprod 判断环境，未复用公共 EnvUtil。
+    LESSON-012 专检:
+    1) 业务类重复注入 spring.profiles.active / 硬编码 tcsprod|sigprod 判断环境，未复用公共 EnvUtil；
+    2) 业务类直接调用原生 Apollo ConfigService.getAppConfig()/getConfig() 重复造轮子，未复用公共配置工具类。
     """
     if not file_path.endswith(".java"):
         return []
     base = os.path.basename(file_path)
     if re.search(r"(?:EnvUtil|ProfileUtil|EnvironmentUtil|Config\.java|Properties\.java|Test\.java)$", base):
         return []
+
+    violations: List[Tuple[int, str, str]] = []
+    lines = content.splitlines()
 
     ind1_re = re.compile(
         r'@Value\s*\(\s*"\$\{spring\.profiles\.active\b'
@@ -81,18 +86,34 @@ def check_duplicate_env_profile(file_path: str, content: str) -> List[Tuple[int,
         r'|\b(?:TCS_PROD|SIG_PROD)_PROFILE\s*\.equals(?:IgnoreCase)?\s*\('
     )
     m1 = ind1_re.search(content)
-    if not m1 or not ind2_re.search(content):
-        return []
-
-    line_no = content[: m1.start()].count("\n") + 1
-    line_text = content.splitlines()[line_no - 1].strip() if line_no <= len(content.splitlines()) else m1.group(0)
-    return [
-        (
-            line_no,
-            line_text,
-            "【LSN-012 规范建议】业务代码中重复注入 spring.profiles.active 或硬编码 tcsprod/sigprod 进行环境判断，存在多处复制粘贴风险",
+    if m1 and ind2_re.search(content):
+        line_no = content[: m1.start()].count("\n") + 1
+        line_text = lines[line_no - 1].strip() if line_no <= len(lines) else m1.group(0)
+        violations.append(
+            (
+                line_no,
+                line_text,
+                "【LSN-012 规范建议】业务代码中重复注入 spring.profiles.active 或硬编码 tcsprod/sigprod 进行环境判断，存在多处复制粘贴风险",
+            )
         )
-    ]
+
+    # 非 Util/Helper/Apollo/Test 业务类直接调原生 Apollo ConfigService，提示优先复用公共配置工具类
+    if not re.search(r"(?:Util|Utils|Helper|Apollo|Tests|IT)\.java$", base):
+        apollo_raw_re = re.compile(r"\bConfigService\.(?:getAppConfig|getConfig)\s*\(")
+        m_apollo = apollo_raw_re.search(content)
+        if m_apollo:
+            line_no = content[: m_apollo.start()].count("\n") + 1
+            line_text = lines[line_no - 1].strip() if line_no <= len(lines) else m_apollo.group(0)
+            if not is_logger_or_exception_context(line_text):
+                violations.append(
+                    (
+                        line_no,
+                        line_text,
+                        "【LSN-012 规范建议】业务类直接调用原生 Apollo `ConfigService.getAppConfig/getConfig`，请先核查并复用项目既有公共 Apollo/配置工具类，避免重复造轮子",
+                    )
+                )
+
+    return violations
 
 
 _LOCALE_DATA_FILE_RE = re.compile(
@@ -377,12 +398,12 @@ _RAW_RULES: List[Dict[str, Any]] = [
     },
     {
         "id": "LESSON-012-ENV-UTIL-REUSE",
-        "name": "业务代码重复硬编码环境 Profile 判断（未复用 EnvUtil）",
+        "name": "业务代码重复实现环境判断或原生 Apollo 读取（未复用公共 Util）",
         "severity": "WARN",
         "file_types": [".java"],
         "patterns": [],
         "checker": check_duplicate_env_profile,
-        "fix": "优先复用项目公共 EnvUtil / 环境工具类统一判定 tcsprod / sigprod，严禁在各业务 Service/Helper 中重复声明 profile 常量与 @Value 注入。",
+        "fix": "优先复用项目公共 EnvUtil / Apollo 配置工具类统一判定环境与读取开关，严禁在业务类中重复声明 profile 常量、@Value 注入或直接调原生 ConfigService。",
     },
 ]
 

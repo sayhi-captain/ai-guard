@@ -108,9 +108,10 @@ def _is_ignored_workspace_path(path_str: str) -> bool:
     if not path_str or not isinstance(path_str, str):
         return True
     norm = os.path.abspath(os.path.expanduser(path_str))
-    home_gemini = os.path.abspath(os.path.expanduser("~/.gemini"))
-    if norm == home_gemini or norm.startswith(home_gemini + os.sep):
-        return True
+    for rel_dir in ("~/.gemini", "~/.agents", "~/.codex", "~/.claude"):
+        ignored = os.path.abspath(os.path.expanduser(rel_dir))
+        if norm == ignored or norm.startswith(ignored + os.sep):
+            return True
     return False
 
 
@@ -149,35 +150,39 @@ def _infer_repo_candidate(path_str: str, cache: Dict[str, Tuple[str, bool]]) -> 
     start_dir = cleaned if os.path.isdir(cleaned) else os.path.dirname(cleaned)
     if not start_dir:
         return "", False
-    if start_dir in cache:
-        return cache[start_dir]
 
-    curr = os.path.abspath(start_dir)
-    visited: List[str] = []
-    found_path = ""
-    is_git = False
-    while True:
-        if curr in cache:
-            found_path, is_git = cache[curr]
-            break
-        visited.append(curr)
-        if os.path.exists(os.path.join(curr, ".git")):
-            found_path = curr
-            is_git = True
-            break
-        parent = os.path.dirname(curr)
-        if parent == curr:
-            break
-        curr = parent
-
-    if not found_path and os.path.isdir(start_dir) and not _is_non_repo_fallback_dir(start_dir):
-        found_path = os.path.abspath(start_dir)
+    abs_start = os.path.abspath(start_dir)
+    if abs_start in cache:
+        found_path, is_git = cache[abs_start]
+    else:
+        curr = abs_start
+        visited: List[str] = []
+        found_path = ""
         is_git = False
+        while True:
+            if curr in cache:
+                found_path, is_git = cache[curr]
+                break
+            visited.append(curr)
+            if os.path.exists(os.path.join(curr, ".git")):
+                found_path = curr
+                is_git = True
+                break
+            parent = os.path.dirname(curr)
+            if parent == curr:
+                break
+            curr = parent
 
-    res = (found_path, is_git)
-    for v in visited:
-        cache[v] = res
-    return res
+        # Cache only git-root resolution (never pollute ancestor directories with a child non-git fallback path)
+        git_cache_val = (found_path, True) if is_git else ("", False)
+        for v in visited:
+            cache[v] = git_cache_val
+
+    if is_git:
+        return found_path, True
+    if os.path.isdir(abs_start) and not _is_non_repo_fallback_dir(abs_start):
+        return abs_start, False
+    return "", False
 
 
 def _unwrap_json_string(val: Any) -> str:

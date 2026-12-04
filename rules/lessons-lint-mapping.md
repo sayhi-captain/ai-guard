@@ -20,7 +20,7 @@
 | **LSN-008** | 旁路分支或错将 `release/*` 冲突反向合入/推送到功能分支导致漏发或污染 | `LESSON-008-BRANCH-GUARD` | **WARN** | `warn` | 核对 `tcsprod`/`sigprod` 基线并收敛回原需求分支；解发布冲突仅在 `release/*` 部署分支进行 |
 | **LSN-010** | 事务内串行跨库调用 `@DS` Mapper 导致连接污染报表不存在 | `LESSON-010-DS-TX-POLLUTION` | **ERROR** | `error` | 采样前校验 `!TransactionSynchronizationManager.isActualTransactionActive()`，活跃事务内跳过 |
 | **LSN-011** | 核心调度热路径无条件穿透执行多时区排程查询 | `LESSON-011-HOTPATH-GATE` | **ERROR** | `frozen` | 入口前置环境判定 (`sigprod` vs `tcsprod`) 与 Apollo 灰度开关 |
-| **LSN-012** | 业务类重复注入 `spring.profiles.active` 硬编码环境常量而不复用 `EnvUtil` | `LESSON-012-ENV-UTIL-REUSE` | **WARN** | `warn` | 统一复用项目公共 `EnvUtil` 工具类，严禁在业务类中多处复制环境判断代码 |
+| **LSN-012** | 业务类重复注入 `spring.profiles.active` 硬编码环境常量或直接调用原生 Apollo `ConfigService` 而不复用公共工具类 | `LESSON-012-ENV-UTIL-REUSE` | **WARN** | `warn` | 统一复用项目公共 `EnvUtil` / Apollo 配置工具类，严禁在业务类中多处复制环境判断或原生配置读取代码 |
 | **中间件** | 误引入开源版 `org.apache.rocketmq.client.*` | `LEGACY-013-ROCKETMQ-CLIENT-MIX` | **ERROR** | `error` | 统一接入阿里云商业版 `ons-client` 或 `MessageProducer` |
 
 ---
@@ -85,7 +85,8 @@
 | :--- | :---: | :--- | :--- |
 | `DESIGN-001-LAYER-LEAK` | **WARN** | 逻辑类（非 `*Registry`/`*Config`/`*Spec`/`*Helper`/`*Test`）新增 BCP-47 语种分支或硬编码多语词表/阈值常量 | 数据下沉至同包 `*Registry`/`*Config`/`*Spec` 并支持热更新与独立降级 |
 | `DESIGN-002-LEGACY-BYPASS` | **WARN** | Diff 将既有方法调用包裹进新增 `if (...)` 旁路块，或在既有大型类中新增 `private boolean last*/*Authoritative/*Handled` 跨方法隐式标志 | 放行路径保持历史主链路零改动、零状态污染；决策通过显式返回值传递 |
-| `DESIGN-003-HOTPATH-COST` | **WARN** | 同一文件重复 `Normalizer.normalize(...)`，或将 `Normalizer`/`Pattern.compile`/`isVetoHit`/`joinCompactTokens`/`StringBuilder` 提到廉价 `TOO_LONG`/长度早退之前 | 保持 O(1) 长度/空值/开关早退在前，命中分支后按需延迟计算并复用规范化结果 |
+| `DESIGN-003-HOTPATH-COST` | **WARN** | 同一文件重复 `Normalizer.normalize(...)`、将重计算提到廉价 `TOO_LONG`/长度早退之前，或将正则/Key匹配放在廉价环境/开关短路判定之前 | 保持 O(1) 长度/空值/开关早退在前（如 `isSigEnabled() && isTargetKey(k)`），命中分支后按需延迟计算并复用规范化结果 |
 | `DESIGN-004-NULL-FAILOPEN` | **WARN** | `*Decider`/`*Guard`/`*Filter`/`*Processor`/`*Gate` 中新增 `if (x != null && (<范围>)) { return false; }`（`x == null` 穿透执行） | 若契约要求不确定时 fail-open 放行，改为 `if (x == null || ...)` |
 | `DESIGN-005-UNUSED-PRIVATE` | **WARN** | Diff 新增的 `private` 方法在当前文件内无任何调用点（排除框架反射注解与序列化钩子） | 确认是否遗漏接入调用，或删除无引用的私有死代码 |
+| `DESIGN-006-INDENT-NOISE` | **WARN** | Diff 中存在 ≥3 行无代码块层级变化的纯缩进/空白噪音改动 | 遵守最小 Diff 原则，还原无关行的缩进/格式化变更以降低人工 Review 风险 |
 <!-- /GENERATED -->

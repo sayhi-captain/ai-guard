@@ -97,8 +97,8 @@ RULE_METADATA: Dict[str, Dict[str, str]] = {
     },
     "LESSON-012-ENV-UTIL-REUSE": {
         "incident_code": "LSN-012",
-        "summary": "业务类重复注入 `spring.profiles.active` 硬编码环境常量而不复用 `EnvUtil`",
-        "doc_fix": "统一复用项目公共 `EnvUtil` 工具类，严禁在业务类中多处复制环境判断代码",
+        "summary": "业务类重复注入 `spring.profiles.active` 硬编码环境常量或直接调用原生 Apollo `ConfigService` 而不复用公共工具类",
+        "doc_fix": "统一复用项目公共 `EnvUtil` / Apollo 配置工具类，严禁在业务类中多处复制环境判断或原生配置读取代码",
         "owner": "team-core",
         "created_at": "2025-11-15",
     },
@@ -350,8 +350,8 @@ DESIGN_SIGNAL_METADATA: List[Dict[str, str]] = [
     {
         "id": "DESIGN-003-HOTPATH-COST",
         "severity": "WARN",
-        "summary": "同一文件重复 `Normalizer.normalize(...)`，或将 `Normalizer`/`Pattern.compile`/`isVetoHit`/`joinCompactTokens`/`StringBuilder` 提到廉价 `TOO_LONG`/长度早退之前",
-        "doc_fix": "保持 O(1) 长度/空值/开关早退在前，命中分支后按需延迟计算并复用规范化结果",
+        "summary": "同一文件重复 `Normalizer.normalize(...)`、将重计算提到廉价 `TOO_LONG`/长度早退之前，或将正则/Key匹配放在廉价环境/开关短路判定之前",
+        "doc_fix": "保持 O(1) 长度/空值/开关早退在前（如 `isSigEnabled() && isTargetKey(k)`），命中分支后按需延迟计算并复用规范化结果",
     },
     {
         "id": "DESIGN-004-NULL-FAILOPEN",
@@ -364,6 +364,12 @@ DESIGN_SIGNAL_METADATA: List[Dict[str, str]] = [
         "severity": "WARN",
         "summary": "Diff 新增的 `private` 方法在当前文件内无任何调用点（排除框架反射注解与序列化钩子）",
         "doc_fix": "确认是否遗漏接入调用，或删除无引用的私有死代码",
+    },
+    {
+        "id": "DESIGN-006-INDENT-NOISE",
+        "severity": "WARN",
+        "summary": "Diff 中存在 ≥3 行无代码块层级变化的纯缩进/空白噪音改动",
+        "doc_fix": "遵守最小 Diff 原则，还原无关行的缩进/格式化变更以降低人工 Review 风险",
     },
 ]
 
